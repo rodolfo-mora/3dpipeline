@@ -1,0 +1,584 @@
+import * as THREE from 'three'
+import type { NodeShape } from '../types/pipeline'
+
+const LAYERS_DEPTH = 0.36
+const LAYERS_EXTRUDE: THREE.ExtrudeGeometryOptions = {
+  depth: LAYERS_DEPTH,
+  bevelEnabled: true,
+  bevelThickness: 0.02,
+  bevelSize: 0.016,
+  bevelSegments: 2,
+  curveSegments: 12,
+}
+
+function createTopPlateShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  const left = -0.54
+  const right = 0.54
+  const top = 0.58
+  const radius = 0.13
+  const tipY = 0.12
+
+  shape.moveTo(left + radius, top)
+  shape.lineTo(right - radius, top)
+  shape.quadraticCurveTo(right, top, right, top - radius)
+  shape.lineTo(0.11, tipY + 0.08)
+  shape.quadraticCurveTo(0, tipY, -0.11, tipY + 0.08)
+  shape.lineTo(left, top - radius)
+  shape.quadraticCurveTo(left, top, left + radius, top)
+  return shape
+}
+
+function createChevronBandShape(topY: number): THREE.Shape {
+  const shape = new THREE.Shape()
+  const halfWidth = 0.54
+  const thickness = 0.17
+  const drop = 0.28
+  const cap = 0.07
+  const bottomY = topY - drop
+  const innerTopY = topY - thickness
+  const innerBottomY = bottomY + thickness
+
+  shape.moveTo(-halfWidth, topY)
+  shape.lineTo(-0.1, bottomY + 0.07)
+  shape.quadraticCurveTo(0, bottomY, 0.1, bottomY + 0.07)
+  shape.lineTo(halfWidth, topY)
+  shape.quadraticCurveTo(halfWidth + cap, topY, halfWidth + cap, topY - cap)
+  shape.lineTo(halfWidth + cap, innerTopY + cap)
+  shape.quadraticCurveTo(halfWidth + cap, innerTopY, halfWidth, innerTopY)
+  shape.lineTo(0.1, innerBottomY + 0.06)
+  shape.quadraticCurveTo(0, innerBottomY, -0.1, innerBottomY + 0.06)
+  shape.lineTo(-halfWidth, innerTopY)
+  shape.quadraticCurveTo(-halfWidth - cap, innerTopY, -halfWidth - cap, innerTopY + cap)
+  shape.lineTo(-halfWidth - cap, topY - cap)
+  shape.quadraticCurveTo(-halfWidth - cap, topY, -halfWidth, topY)
+  return shape
+}
+
+function extrudeCentered(shape: THREE.Shape): THREE.ExtrudeGeometry {
+  const geometry = new THREE.ExtrudeGeometry(shape, LAYERS_EXTRUDE)
+  geometry.translate(0, 0, -LAYERS_DEPTH / 2)
+  return geometry
+}
+
+function mergeNodeGeometries(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = new THREE.BufferGeometry()
+  const positions: number[] = []
+  const normals: number[] = []
+  const uvs: number[] = []
+
+  for (const geometry of geometries) {
+    const source = geometry.index ? geometry.toNonIndexed() : geometry
+    const position = source.getAttribute('position')
+    const normal = source.getAttribute('normal')
+    const uv = source.getAttribute('uv')
+
+    for (let index = 0; index < position.count; index += 1) {
+      positions.push(position.getX(index), position.getY(index), position.getZ(index))
+      if (normal) normals.push(normal.getX(index), normal.getY(index), normal.getZ(index))
+      if (uv) uvs.push(uv.getX(index), uv.getY(index))
+    }
+
+    if (source !== geometry) source.dispose()
+    geometry.dispose()
+  }
+
+  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  if (normals.length > 0) merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+  if (uvs.length > 0) merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  merged.computeBoundingBox()
+  merged.computeBoundingSphere()
+  return merged
+}
+
+function createLayersGeometry(): THREE.BufferGeometry {
+  return mergeNodeGeometries([
+    extrudeCentered(createTopPlateShape()),
+    extrudeCentered(createChevronBandShape(0.2)),
+    extrudeCentered(createChevronBandShape(-0.16)),
+  ])
+}
+
+function polarPoint(radius: number, angle: number): THREE.Vector2 {
+  return new THREE.Vector2(Math.cos(angle) * radius, Math.sin(angle) * radius)
+}
+
+function createSunburstShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  const petals = 9
+  const peakRadius = 0.82
+  const valleyRadius = 0.56
+  const holeRadius = 0.38
+  const startAngle = -Math.PI / 2
+  const step = (Math.PI * 2) / petals
+
+  const firstValley = polarPoint(valleyRadius, startAngle)
+  shape.moveTo(firstValley.x, firstValley.y)
+
+  for (let index = 0; index < petals; index += 1) {
+    const valleyAngle = startAngle + index * step
+    const peakAngle = valleyAngle + step * 0.5
+    const nextValleyAngle = valleyAngle + step
+    const rise = polarPoint(peakRadius * 0.9, peakAngle - step * 0.18)
+    const peak = polarPoint(peakRadius, peakAngle)
+    const fall = polarPoint(peakRadius * 0.9, peakAngle + step * 0.18)
+    const valley = polarPoint(valleyRadius, nextValleyAngle)
+    shape.quadraticCurveTo(rise.x, rise.y, peak.x, peak.y)
+    shape.quadraticCurveTo(fall.x, fall.y, valley.x, valley.y)
+  }
+
+  const hole = new THREE.Path()
+  hole.absarc(0, 0, holeRadius, 0, Math.PI * 2, true)
+  shape.holes.push(hole)
+  return shape
+}
+
+function createSpiralShape(): THREE.Shape {
+  const samples = 56
+  const turns = 1.42
+  const startAngle = Math.PI * 0.2
+  const innerRadius = 0.045
+  const outerRadius = 0.28
+  const halfWidth = 0.048
+  const centers: THREE.Vector2[] = []
+
+  for (let index = 0; index <= samples; index += 1) {
+    const t = index / samples
+    const angle = startAngle + t * turns * Math.PI * 2
+    const radius = innerRadius + (outerRadius - innerRadius) * t
+    centers.push(polarPoint(radius, angle))
+  }
+
+  const left: THREE.Vector2[] = []
+  const right: THREE.Vector2[] = []
+
+  for (let index = 0; index <= samples; index += 1) {
+    const previous = centers[Math.max(index - 1, 0)]
+    const next = centers[Math.min(index + 1, samples)]
+    const tangent = next.clone().sub(previous)
+    if (tangent.lengthSq() === 0) tangent.set(1, 0)
+    tangent.normalize()
+    const normal = new THREE.Vector2(-tangent.y, tangent.x)
+    const taper = 0.62 + 0.38 * Math.sin((index / samples) * Math.PI)
+    const width = halfWidth * taper
+    left.push(centers[index].clone().addScaledVector(normal, width))
+    right.push(centers[index].clone().addScaledVector(normal, -width))
+  }
+
+  const shape = new THREE.Shape()
+  shape.moveTo(left[0].x, left[0].y)
+  for (let index = 1; index < left.length; index += 1) {
+    shape.lineTo(left[index].x, left[index].y)
+  }
+  for (let index = right.length - 1; index >= 0; index -= 1) {
+    shape.lineTo(right[index].x, right[index].y)
+  }
+  shape.closePath()
+  return shape
+}
+
+function createSunburstGeometry(): THREE.BufferGeometry {
+  const geometry = mergeNodeGeometries([
+    extrudeCentered(createSunburstShape()),
+    extrudeCentered(createSpiralShape()),
+  ])
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function createRoundedRectShape(width: number, height: number, radius: number): THREE.Shape {
+  const shape = new THREE.Shape()
+  const left = -width / 2
+  const bottom = -height / 2
+  const right = width / 2
+  const top = height / 2
+  const corner = Math.min(radius, width / 2, height / 2)
+
+  shape.moveTo(left + corner, bottom)
+  shape.lineTo(right - corner, bottom)
+  shape.quadraticCurveTo(right, bottom, right, bottom + corner)
+  shape.lineTo(right, top - corner)
+  shape.quadraticCurveTo(right, top, right - corner, top)
+  shape.lineTo(left + corner, top)
+  shape.quadraticCurveTo(left, top, left, top - corner)
+  shape.lineTo(left, bottom + corner)
+  shape.quadraticCurveTo(left, bottom, left + corner, bottom)
+  return shape
+}
+
+function createRingShape(outerRadius: number, innerRadius: number): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.absarc(0, 0, outerRadius, 0, Math.PI * 2, false)
+  const hole = new THREE.Path()
+  hole.absarc(0, 0, innerRadius, 0, Math.PI * 2, true)
+  shape.holes.push(hole)
+  return shape
+}
+
+function createBeaconFootShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(0.1, 0.08)
+  shape.lineTo(-0.02, 0.08)
+  shape.quadraticCurveTo(-0.1, 0.08, -0.1, 0)
+  shape.lineTo(-0.1, -0.02)
+  shape.quadraticCurveTo(-0.1, -0.1, -0.02, -0.1)
+  shape.lineTo(0.02, -0.1)
+  shape.lineTo(0.02, -0.16)
+  shape.quadraticCurveTo(0.02, -0.22, 0.08, -0.22)
+  shape.lineTo(0.14, -0.22)
+  shape.quadraticCurveTo(0.2, -0.22, 0.2, -0.16)
+  shape.lineTo(0.2, -0.04)
+  shape.lineTo(0.1, -0.04)
+  shape.closePath()
+  return shape
+}
+
+function placeNodePart(
+  shape: THREE.Shape,
+  x: number,
+  y: number,
+  rotation: number,
+): THREE.BufferGeometry {
+  const geometry = extrudeCentered(shape)
+  geometry.rotateZ(rotation)
+  geometry.translate(x, y, 0)
+  return geometry
+}
+
+function createBeaconGeometry(): THREE.BufferGeometry {
+  const axis = Math.PI / 4.35
+  const alongX = Math.cos(axis)
+  const alongY = Math.sin(axis)
+  const sideX = -alongY
+  const sideY = alongX
+  const place = (distance: number, side = 0) => ({
+    x: alongX * distance + sideX * side,
+    y: alongY * distance + sideY * side,
+  })
+
+  const foot = place(-0.72)
+  const lower = place(-0.3)
+  const ring = place(0.0, -0.38)
+  const upper = place(0.24)
+  const bar = place(0.7)
+
+  const geometry = mergeNodeGeometries([
+    placeNodePart(createBeaconFootShape(), foot.x, foot.y, axis),
+    placeNodePart(createRoundedRectShape(0.34, 0.3, 0.07), lower.x, lower.y, axis),
+    placeNodePart(createRingShape(0.19, 0.095), ring.x, ring.y, 0),
+    placeNodePart(createRoundedRectShape(0.4, 0.32, 0.08), upper.x, upper.y, axis),
+    placeNodePart(createRoundedRectShape(0.5, 0.18, 0.08), bar.x, bar.y, axis),
+  ])
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function createHelmGeometry(): THREE.BufferGeometry {
+  const spokes = 6
+  const startAngle = Math.PI / 2
+  const parts: THREE.BufferGeometry[] = [
+    extrudeCentered(createRingShape(0.58, 0.46)),
+    extrudeCentered(createRingShape(0.22, 0.09)),
+  ]
+
+  for (let index = 0; index < spokes; index += 1) {
+    const angle = startAngle + (index / spokes) * Math.PI * 2
+    const spoke = {
+      x: Math.cos(angle) * 0.34,
+      y: Math.sin(angle) * 0.34,
+    }
+    const handle = {
+      x: Math.cos(angle) * 0.68,
+      y: Math.sin(angle) * 0.68,
+    }
+    parts.push(placeNodePart(createRoundedRectShape(0.4, 0.08, 0.035), spoke.x, spoke.y, angle))
+    parts.push(placeNodePart(createRoundedRectShape(0.22, 0.07, 0.035), handle.x, handle.y, angle))
+  }
+
+  const geometry = mergeNodeGeometries(parts)
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function createPenguinShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.02, 0.72)
+  shape.quadraticCurveTo(0.22, 0.7, 0.26, 0.5)
+  shape.quadraticCurveTo(0.28, 0.4, 0.18, 0.34)
+  shape.quadraticCurveTo(0.38, 0.33, 0.48, 0.28)
+  shape.quadraticCurveTo(0.38, 0.22, 0.18, 0.24)
+  shape.quadraticCurveTo(0.3, 0.08, 0.28, -0.16)
+  shape.quadraticCurveTo(0.28, -0.34, 0.18, -0.42)
+  shape.quadraticCurveTo(0.34, -0.46, 0.32, -0.58)
+  shape.quadraticCurveTo(0.2, -0.68, 0.08, -0.56)
+  shape.quadraticCurveTo(0.02, -0.48, -0.04, -0.5)
+  shape.quadraticCurveTo(-0.1, -0.46, -0.16, -0.58)
+  shape.quadraticCurveTo(-0.3, -0.68, -0.38, -0.56)
+  shape.quadraticCurveTo(-0.38, -0.46, -0.24, -0.4)
+  shape.quadraticCurveTo(-0.32, -0.18, -0.28, 0.12)
+  shape.quadraticCurveTo(-0.3, 0.32, -0.24, 0.46)
+  shape.quadraticCurveTo(-0.28, 0.66, -0.02, 0.72)
+
+  const eye = new THREE.Path()
+  eye.absarc(0.06, 0.5, 0.05, 0, Math.PI * 2, true)
+  shape.holes.push(eye)
+  return shape
+}
+
+function createPenguinFlipperShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(0.1, 0.08)
+  shape.quadraticCurveTo(-0.02, 0.12, -0.16, 0.02)
+  shape.quadraticCurveTo(-0.22, -0.1, -0.12, -0.18)
+  shape.quadraticCurveTo(0.02, -0.16, 0.1, -0.04)
+  shape.quadraticCurveTo(0.14, 0.02, 0.1, 0.08)
+  return shape
+}
+
+function createPenguinGeometry(): THREE.BufferGeometry {
+  const geometry = mergeNodeGeometries([
+    extrudeCentered(createPenguinShape()),
+    placeNodePart(createPenguinFlipperShape(), -0.34, -0.12, -0.35),
+  ])
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function createFlameShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.28, 0.02)
+  shape.quadraticCurveTo(-0.4, 0.24, -0.3, 0.5)
+  shape.quadraticCurveTo(-0.22, 0.7, -0.18, 0.56)
+  shape.quadraticCurveTo(-0.14, 0.36, -0.06, 0.46)
+  shape.quadraticCurveTo(-0.02, 0.86, 0.04, 0.78)
+  shape.quadraticCurveTo(0.1, 0.52, 0.08, 0.38)
+  shape.quadraticCurveTo(0.16, 0.56, 0.26, 0.64)
+  shape.quadraticCurveTo(0.38, 0.42, 0.3, 0.18)
+  shape.quadraticCurveTo(0.28, 0.06, 0.24, 0.02)
+  shape.closePath()
+  return shape
+}
+
+function createFlameBowlShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.4, 0.02)
+  shape.lineTo(-0.3, -0.12)
+  shape.quadraticCurveTo(0, -0.2, 0.3, -0.12)
+  shape.lineTo(0.4, 0.02)
+  shape.quadraticCurveTo(0.22, -0.02, 0, -0.04)
+  shape.quadraticCurveTo(-0.22, -0.02, -0.4, 0.02)
+  return shape
+}
+
+function createFlameFootShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.2, 0.02)
+  shape.quadraticCurveTo(-0.2, -0.2, 0, -0.22)
+  shape.quadraticCurveTo(0.2, -0.2, 0.2, 0.02)
+  shape.closePath()
+  return shape
+}
+
+function createFlameGeometry(): THREE.BufferGeometry {
+  const geometry = mergeNodeGeometries([
+    placeNodePart(createFlameShape(), 0, 0.16, 0),
+    placeNodePart(createFlameBowlShape(), 0, -0.02, 0),
+    placeNodePart(createRoundedRectShape(0.52, 0.1, 0.02), 0, -0.3, 0),
+    placeNodePart(createFlameFootShape(), 0, -0.48, 0),
+  ])
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function createDatabaseBand(y: number): THREE.BufferGeometry {
+  const geometry = new THREE.TorusGeometry(0.47, 0.035, 10, 32)
+  geometry.rotateX(Math.PI / 2)
+  geometry.translate(0, y, 0)
+  return geometry
+}
+
+function createDatabaseGeometry(): THREE.BufferGeometry {
+  const body = new THREE.CylinderGeometry(0.46, 0.46, 0.92, 32)
+  const top = new THREE.CylinderGeometry(0.5, 0.5, 0.08, 32)
+  top.translate(0, 0.46, 0)
+  const bottom = new THREE.CylinderGeometry(0.48, 0.48, 0.06, 32)
+  bottom.translate(0, -0.46, 0)
+
+  const geometry = mergeNodeGeometries([
+    body,
+    top,
+    bottom,
+    createDatabaseBand(0.18),
+    createDatabaseBand(-0.16),
+  ])
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function createCloudShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.5, -0.16)
+  shape.quadraticCurveTo(-0.62, -0.16, -0.62, -0.02)
+  shape.quadraticCurveTo(-0.62, 0.16, -0.42, 0.2)
+  shape.quadraticCurveTo(-0.4, 0.42, -0.16, 0.44)
+  shape.quadraticCurveTo(0.02, 0.58, 0.22, 0.42)
+  shape.quadraticCurveTo(0.46, 0.44, 0.52, 0.22)
+  shape.quadraticCurveTo(0.66, 0.16, 0.62, -0.02)
+  shape.quadraticCurveTo(0.6, -0.18, 0.42, -0.18)
+  shape.lineTo(-0.5, -0.16)
+  return shape
+}
+
+function createCloudGeometry(): THREE.BufferGeometry {
+  const geometry = extrudeCentered(createCloudShape())
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+function createAgentHeadShape(): THREE.Shape {
+  const shape = createRoundedRectShape(0.68, 0.52, 0.14)
+  const leftEye = new THREE.Path()
+  leftEye.absarc(-0.14, 0.04, 0.07, 0, Math.PI * 2, true)
+  const rightEye = new THREE.Path()
+  rightEye.absarc(0.14, 0.04, 0.07, 0, Math.PI * 2, true)
+  shape.holes.push(leftEye, rightEye)
+  return shape
+}
+
+function createAgentBodyShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.18, 0.16)
+  shape.lineTo(0.18, 0.16)
+  shape.quadraticCurveTo(0.4, 0.14, 0.42, -0.04)
+  shape.lineTo(0.36, -0.28)
+  shape.quadraticCurveTo(0.32, -0.36, 0.18, -0.36)
+  shape.lineTo(-0.18, -0.36)
+  shape.quadraticCurveTo(-0.32, -0.36, -0.36, -0.28)
+  shape.lineTo(-0.42, -0.04)
+  shape.quadraticCurveTo(-0.4, 0.14, -0.18, 0.16)
+  return shape
+}
+
+function createAgentTipShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.absarc(0, 0, 0.09, 0, Math.PI * 2, false)
+  return shape
+}
+
+function createAgentGeometry(): THREE.BufferGeometry {
+  const geometry = mergeNodeGeometries([
+    placeNodePart(createAgentHeadShape(), 0, 0.16, 0),
+    placeNodePart(createAgentBodyShape(), 0, -0.28, 0),
+    placeNodePart(createRoundedRectShape(0.08, 0.2, 0.03), 0, 0.52, 0),
+    placeNodePart(createAgentTipShape(), 0, 0.68, 0),
+  ])
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
+export function createNodeGeometry(shape: NodeShape): THREE.BufferGeometry {
+  switch (shape) {
+    case 'box':
+      return new THREE.BoxGeometry(0.92, 0.92, 0.92)
+    case 'cylinder':
+      return new THREE.CylinderGeometry(0.5, 0.5, 1.02, 28)
+    case 'octahedron':
+      return new THREE.OctahedronGeometry(0.72)
+    case 'icosahedron':
+      return new THREE.IcosahedronGeometry(0.76)
+    case 'sphere':
+      return new THREE.SphereGeometry(0.68, 28, 28)
+    case 'torus':
+      return new THREE.TorusGeometry(0.56, 0.22, 18, 36)
+    case 'cone':
+      return new THREE.ConeGeometry(0.68, 1.18, 28)
+    case 'layers':
+      return createLayersGeometry()
+    case 'sunburst':
+      return createSunburstGeometry()
+    case 'beacon':
+      return createBeaconGeometry()
+    case 'helm':
+      return createHelmGeometry()
+    case 'penguin':
+      return createPenguinGeometry()
+    case 'flame':
+      return createFlameGeometry()
+    case 'db':
+      return createDatabaseGeometry()
+    case 'cloud':
+      return createCloudGeometry()
+    case 'agent':
+      return createAgentGeometry()
+  }
+}
+
+export function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
+  if (Array.isArray(material)) {
+    material.forEach((entry) => entry.dispose())
+    return
+  }
+  material.dispose()
+}
+
+export function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((child) => {
+    if (
+      child instanceof THREE.Mesh ||
+      child instanceof THREE.Line ||
+      child instanceof THREE.LineSegments ||
+      child instanceof THREE.Points
+    ) {
+      child.geometry.dispose()
+      disposeMaterial(child.material)
+    }
+  })
+}
+
+export function clearGroup(group: THREE.Group): void {
+  const children = [...group.children]
+  for (const child of children) {
+    group.remove(child)
+    disposeObject3D(child)
+  }
+}
+
+export function hexColor(value: string): THREE.Color {
+  return new THREE.Color(value)
+}

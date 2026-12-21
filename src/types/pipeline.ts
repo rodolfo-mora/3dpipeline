@@ -1,0 +1,145 @@
+export const NODE_SHAPES = [
+  'box',
+  'cylinder',
+  'octahedron',
+  'icosahedron',
+  'sphere',
+  'torus',
+  'cone',
+  'layers',
+  'sunburst',
+  'beacon',
+  'helm',
+  'penguin',
+  'flame',
+  'db',
+  'cloud',
+  'agent',
+] as const
+
+export type NodeShape = (typeof NODE_SHAPES)[number]
+
+export const NODE_ICONS = [
+  'server',
+  'box',
+  'activity',
+  'database',
+  'file-text',
+  'git-branch',
+  'layout-dashboard',
+  'bot',
+  'bell',
+  'cpu',
+  'cloud',
+  'network',
+  'shield',
+  'zap',
+  'hexagon',
+  'circle',
+  'layers',
+  'radio',
+  'workflow',
+  'terminal',
+  'hard-drive',
+  'gauge',
+] as const
+
+export type NodeIcon = (typeof NODE_ICONS)[number]
+
+export const FLOW_DIRECTIONS = ['forward', 'backward', 'bidirectional'] as const
+
+export type FlowDirection = (typeof FLOW_DIRECTIONS)[number]
+
+export const SIGNAL_CATEGORIES = [
+  'metrics',
+  'logs',
+  'traces',
+  'alerts',
+  'query',
+  'remediation',
+  'telemetry',
+  'events',
+] as const
+
+export type SignalCategory = (typeof SIGNAL_CATEGORIES)[number] | (string & {})
+
+export type Vec3 = [number, number, number]
+
+export interface NodeConfig {
+  id: string
+  label: string
+  subtitle: string
+  color: string
+  shape: NodeShape
+  icon: NodeIcon
+  position: Vec3
+  hasPulseRing?: boolean
+  hasAlertRing?: boolean
+}
+
+export interface EdgeConfig {
+  id: string
+  source: string
+  target: string
+  color: string
+  responseColor?: string
+  curveOffset: Vec3
+  packetSpeed: number
+  signalTag: string
+  flowDirection: FlowDirection
+}
+
+export interface PipelineSnapshot {
+  nodes: NodeConfig[]
+  edges: EdgeConfig[]
+  backgroundColor?: string
+}
+
+export interface PipelinePreset {
+  id: string
+  name: string
+  description: string
+  nodes: NodeConfig[]
+  edges: EdgeConfig[]
+}
+
+export type TrafficMode = 'normal' | 'high'
+
+export const COLOR_PALETTE = [
+  '#E9BC67',
+  '#69BFE0',
+  '#B594DA',
+  '#51CFAC',
+  '#F27570',
+  '#EDE6D9',
+  '#8aa0a6',
+] as const
+
+export const COLOR_SWATCHES = [
+  '#F27570',
+  '#F97316',
+  '#E9BC67',
+  '#EAB308',
+  '#84CC16',
+  '#22C55E',
+  '#51CFAC',
+  '#14B8A6',
+  '#69BFE0',
+  '#38BDF8',
+  '#3B82F6',
+  '#6366F1',
+  '#B594DA',
+  '#A78BFA',
+  '#D946EF',
+  '#EC4899',
+  '#EDE6D9',
+  '#D6D3D1',
+  '#8AA0A6',
+  '#64748B',
+  '#334155',
+  '#1E293B',
+  '#0F172A',
+  '#FFFFFF',
+] as const
+
+export const DEFAULT_RESPONSE_COLOR = '#51CFAC'

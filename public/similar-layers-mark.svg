@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Stacked layers mark">
+  <rect width="512" height="512" fill="#ffffff"/>
+  <g fill="#111111">
+    <path d="M86 56
+             H426
+             C462 56 480 88 460 116
+             L278 246
+             C264 256 248 256 234 246
+             L52 116
+             C32 88 50 56 86 56
+             Z"/>
+  </g>
+  <g fill="none" stroke="#111111" stroke-width="70" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M62 200 L256 334 L450 200"/>
+    <path d="M62 312 L256 446 L450 312"/>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+services:
+  visualizer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pipeline-3d-visualizer:latest
+    container_name: pipeline-3d-visualizer
+    ports:
+      - "8080:80"
+    restart: unless-stopped

@@ -1,0 +1,912 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import * as THREE from 'three'
+import {
+  DEFAULT_BACKGROUND_COLOR,
+  FOG_DENSITY,
+  GRID_Y,
+  DEFAULT_SPIN_SPEED,
+  HIGH_LOAD_MULTIPLIER,
+  LABEL_Y_OFFSET,
+  clampNodePosition,
+  RECORD_DURATION_MS,
+  RECORD_FILENAME,
+} from '../lib/constants'
+import { clearGroup, createNodeGeometry, hexColor } from '../lib/threeScene'
+import { isHexColor } from '../lib/validation'
+import { usePipelineStore } from '../store/usePipelineStore'
+import { DEFAULT_RESPONSE_COLOR, type EdgeConfig } from '../types/pipeline'
+
+function sceneBackgroundColor(value: string): string {
+  return isHexColor(value) ? value : DEFAULT_BACKGROUND_COLOR
+}
+
+export interface PipelineSceneHandle {
+  recordFiveSeconds: () => Promise<void>
+}
+
+interface PacketRuntime {
+  mesh: THREE.Mesh
+  curve: THREE.QuadraticBezierCurve3
+  speed: number
+  t: number
+  reverse: boolean
+  edgeId: string
+  signalTag: string
+}
+
+interface NodeRuntime {
+  id: string
+  group: THREE.Group
+  body: THREE.Mesh
+  wire: THREE.Mesh
+  pulseRing?: THREE.Mesh
+  alertRing?: THREE.Mesh
+  baseEmissive: number
+}
+
+interface EdgeRuntime {
+  id: string
+  mesh: THREE.Mesh
+  source: string
+  target: string
+  signalTag: string
+  baseOpacity: number
+}
+
+interface OrbitState {
+  theta: number
+  phi: number
+  radius: number
+  dragging: boolean
+  moved: boolean
+  lastX: number
+  lastY: number
+  pinchDistance: number | null
+}
+
+interface NodeDragState {
+  id: string
+  plane: THREE.Plane
+  offset: THREE.Vector3
+  moved: boolean
+  historyRecorded: boolean
+}
+
+function pickRecorderMime(): string | undefined {
+  if (typeof MediaRecorder === 'undefined') return undefined
+  if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) return 'video/webm;codecs=vp9'
+  if (MediaRecorder.isTypeSupported('video/webm')) return 'video/webm'
+  return undefined
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+function applyCamera(camera: THREE.PerspectiveCamera, orbit: OrbitState): void {
+  const { theta, phi, radius } = orbit
+  camera.position.set(
+    radius * Math.sin(phi) * Math.sin(theta),
+    radius * Math.cos(phi),
+    radius * Math.sin(phi) * Math.cos(theta),
+  )
+  camera.lookAt(0, -0.38, 0.15)
+}
+
+export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function PipelineScene3D(_, ref) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
+  const nodes = usePipelineStore((state) => state.nodes)
+  const edges = usePipelineStore((state) => state.edges)
+  const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
+  const selectedSignal = usePipelineStore((state) => state.selectedSignal)
+  const trafficMode = usePipelineStore((state) => state.trafficMode)
+  const alertActive = usePipelineStore((state) => state.alertActive)
+  const autoRotate = usePipelineStore((state) => state.autoRotate)
+  const spinSpeed = usePipelineStore((state) => state.spinSpeed)
+  const backgroundColor = usePipelineStore((state) => state.backgroundColor)
+  const selectNode = usePipelineStore((state) => state.selectNode)
+  const setEditMode = usePipelineStore((state) => state.setEditMode)
+  const moveNode = usePipelineStore((state) => state.moveNode)
+  const checkpointHistory = usePipelineStore((state) => state.checkpointHistory)
+
+  const nodesRef = useRef(nodes)
+  const edgesRef = useRef(edges)
+  const selectedNodeIdRef = useRef(selectedNodeId)
+  const selectedSignalRef = useRef(selectedSignal)
+  const trafficModeRef = useRef(trafficMode)
+  const alertActiveRef = useRef(alertActive)
+  const autoRotateRef = useRef(autoRotate)
+  const spinSpeedRef = useRef(spinSpeed)
+  const backgroundColorRef = useRef(backgroundColor)
+  const selectNodeRef = useRef(selectNode)
+  const setEditModeRef = useRef(setEditMode)
+  const moveNodeRef = useRef(moveNode)
+  const checkpointHistoryRef = useRef(checkpointHistory)
+  const draggingNodeRef = useRef(false)
+
+  const rebuildRef = useRef<(() => void) | null>(null)
+  const applyBackgroundRef = useRef<((color: string) => void) | null>(null)
+
+  useEffect(() => {
+    if (!draggingNodeRef.current) {
+      nodesRef.current = nodes
+    }
+    edgesRef.current = edges
+    selectedNodeIdRef.current = selectedNodeId
+    selectedSignalRef.current = selectedSignal
+    trafficModeRef.current = trafficMode
+    alertActiveRef.current = alertActive
+    autoRotateRef.current = autoRotate
+    spinSpeedRef.current = spinSpeed
+    backgroundColorRef.current = backgroundColor
+    selectNodeRef.current = selectNode
+    setEditModeRef.current = setEditMode
+    moveNodeRef.current = moveNode
+    checkpointHistoryRef.current = checkpointHistory
+  }, [
+    nodes,
+    edges,
+    selectedNodeId,
+    selectedSignal,
+    trafficMode,
+    alertActive,
+    autoRotate,
+    spinSpeed,
+    backgroundColor,
+    selectNode,
+    setEditMode,
+    moveNode,
+    checkpointHistory,
+  ])
+
+  useImperativeHandle(ref, () => ({
+    recordFiveSeconds: () =>
+      new Promise<void>((resolve, reject) => {
+        const canvas = canvasRef.current
+        const renderer = rendererRef.current
+        if (!canvas || !renderer) {
+          reject(new Error('3D canvas is not ready.'))
+          return
+        }
+        if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+          reject(new Error('Canvas recording is not supported in this browser.'))
+          return
+        }
+
+        const mimeType = pickRecorderMime()
+        const stream = canvas.captureStream(30)
+        const recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream)
+        const chunks: Blob[] = []
+
+        recorder.ondataavailable = (event: BlobEvent) => {
+          if (event.data.size > 0) chunks.push(event.data)
+        }
+        recorder.onerror = () => {
+          stream.getTracks().forEach((track) => track.stop())
+          reject(new Error('Recording failed.'))
+        }
+        recorder.onstop = () => {
+          stream.getTracks().forEach((track) => track.stop())
+          const blob = new Blob(chunks, { type: mimeType ?? 'video/webm' })
+          downloadBlob(blob, RECORD_FILENAME)
+          resolve()
+        }
+
+        recorder.start()
+        window.setTimeout(() => {
+          if (recorder.state !== 'inactive') recorder.stop()
+        }, RECORD_DURATION_MS)
+      }),
+  }))
+
+  useEffect(() => {
+    const container = containerRef.current
+    const canvas = canvasRef.current
+    const overlay = overlayRef.current
+    if (!container || !canvas || !overlay) return
+
+    const scene = new THREE.Scene()
+    const initialBackground = sceneBackgroundColor(backgroundColorRef.current)
+    scene.background = new THREE.Color(initialBackground)
+    scene.fog = new THREE.FogExp2(initialBackground, FOG_DENSITY)
+
+    const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 220)
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+    })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    rendererRef.current = renderer
+
+    const ambient = new THREE.AmbientLight(0xc9ddd8, 0.42)
+    const directional = new THREE.DirectionalLight(0xf4efe4, 0.72)
+    directional.position.set(4, 16, 10)
+    const point = new THREE.PointLight(0x8fb8b4, 0.28, 32)
+    point.position.set(0, 8, 4)
+    scene.add(ambient, directional, point)
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshBasicMaterial({
+        color: initialBackground,
+        depthWrite: false,
+      }),
+    )
+    floor.rotation.x = -Math.PI / 2
+    floor.position.y = GRID_Y - 0.02
+    scene.add(floor)
+
+    const grid = new THREE.GridHelper(72, 72, 0x3d5c60, 0x2a4548)
+    grid.position.y = GRID_Y
+    const gridMaterial = grid.material
+    if (Array.isArray(gridMaterial)) {
+      gridMaterial.forEach((entry) => {
+        entry.transparent = true
+        entry.opacity = 0.78
+      })
+    } else {
+      gridMaterial.transparent = true
+      gridMaterial.opacity = 0.78
+    }
+    scene.add(grid)
+
+    const nodesGroup = new THREE.Group()
+    const edgesGroup = new THREE.Group()
+    const packetsGroup = new THREE.Group()
+    scene.add(nodesGroup, edgesGroup, packetsGroup)
+
+    const nodeRuntimes: NodeRuntime[] = []
+    const edgeRuntimes: EdgeRuntime[] = []
+    const packetRuntimes: PacketRuntime[] = []
+
+    const orbit: OrbitState = {
+      theta: 0.1,
+      phi: 1.02,
+      radius: container.clientWidth < 700 ? 24.5 : 21.2,
+      dragging: false,
+      moved: false,
+      lastX: 0,
+      lastY: 0,
+      pinchDistance: null,
+    }
+    let nodeDrag: NodeDragState | null = null
+    applyCamera(camera, orbit)
+
+    const raycaster = new THREE.Raycaster()
+    const pointer = new THREE.Vector2()
+    const projected = new THREE.Vector3()
+    const timer = new THREE.Timer()
+    timer.connect(document)
+    let frameId = 0
+    let disposed = false
+
+    const resize = () => {
+      const width = Math.max(container.clientWidth, 1)
+      const height = Math.max(container.clientHeight, 1)
+      camera.aspect = width / height
+      camera.updateProjectionMatrix()
+      renderer.setSize(width, height, false)
+    }
+
+    const rebuildNodes = () => {
+      clearGroup(nodesGroup)
+      nodeRuntimes.length = 0
+
+      for (const node of nodesRef.current) {
+        const group = new THREE.Group()
+        group.position.set(node.position[0], node.position[1], node.position[2])
+        group.userData.nodeId = node.id
+
+        const geometry = createNodeGeometry(node.shape)
+        const nodeColor = hexColor(node.color)
+        const bodyMaterial = new THREE.MeshStandardMaterial({
+          color: nodeColor,
+          metalness: 0.32,
+          roughness: 0.46,
+          emissive: nodeColor.clone(),
+          emissiveIntensity: 0.1,
+        })
+        const body = new THREE.Mesh(geometry, bodyMaterial)
+        body.userData.nodeId = node.id
+
+        const wireMaterial = new THREE.MeshBasicMaterial({
+          color: hexColor(node.color),
+          wireframe: true,
+          transparent: true,
+          opacity: 0,
+        })
+        const wire = new THREE.Mesh(geometry.clone(), wireMaterial)
+        wire.scale.setScalar(1.02)
+        wire.userData.nodeId = node.id
+
+        group.add(body, wire)
+
+        let pulseRing: THREE.Mesh | undefined
+        if (node.hasPulseRing && node.id === 'otel') {
+          pulseRing = new THREE.Mesh(
+            new THREE.TorusGeometry(1.08, 0.016, 10, 64),
+            new THREE.MeshBasicMaterial({
+              color: hexColor(node.color),
+              transparent: true,
+              opacity: 0.62,
+            }),
+          )
+          pulseRing.rotation.x = Math.PI / 2
+          group.add(pulseRing)
+        }
+
+        let alertRing: THREE.Mesh | undefined
+        if (node.hasAlertRing) {
+          alertRing = new THREE.Mesh(
+            new THREE.TorusGeometry(1.48, 0.045, 10, 48),
+            new THREE.MeshBasicMaterial({
+              color: 0xf27570,
+              transparent: true,
+              opacity: 0,
+            }),
+          )
+          alertRing.rotation.x = Math.PI / 2
+          group.add(alertRing)
+        }
+
+        nodesGroup.add(group)
+        nodeRuntimes.push({
+          id: node.id,
+          group,
+          body,
+          wire,
+          pulseRing,
+          alertRing,
+          baseEmissive: 0.1,
+        })
+      }
+    }
+
+    const rebuildEdges = () => {
+      const previousPacketTs = packetRuntimes.map((packet) => packet.t)
+      clearGroup(edgesGroup)
+      clearGroup(packetsGroup)
+      edgeRuntimes.length = 0
+      packetRuntimes.length = 0
+
+      const nodeMap = new Map(nodesRef.current.map((node) => [node.id, node]))
+
+      for (const edge of edgesRef.current) {
+        const source = nodeMap.get(edge.source)
+        const target = nodeMap.get(edge.target)
+        if (!source || !target) continue
+
+        const start = new THREE.Vector3(...source.position)
+        const end = new THREE.Vector3(...target.position)
+        const mid = start.clone().add(end).multiplyScalar(0.5)
+        mid.add(new THREE.Vector3(...edge.curveOffset))
+        const curve = new THREE.QuadraticBezierCurve3(start, mid, end)
+        const tube = new THREE.TubeGeometry(curve, 64, 0.016, 6, false)
+        const material = new THREE.MeshBasicMaterial({
+          color: hexColor(edge.color),
+          transparent: true,
+          opacity: 0.58,
+        })
+        const mesh = new THREE.Mesh(tube, material)
+        mesh.userData.edgeId = edge.id
+        edgesGroup.add(mesh)
+        edgeRuntimes.push({
+          id: edge.id,
+          mesh,
+          source: edge.source,
+          target: edge.target,
+          signalTag: edge.signalTag,
+          baseOpacity: 0.58,
+        })
+
+        const addPacket = (color: string, reverse: boolean, offset: number) => {
+          const packet = new THREE.Mesh(
+            new THREE.SphereGeometry(0.048, 10, 10),
+            new THREE.MeshBasicMaterial({ color: hexColor(color) }),
+          )
+          packetsGroup.add(packet)
+          packetRuntimes.push({
+            mesh: packet,
+            curve,
+            speed: edge.packetSpeed,
+            t: offset,
+            reverse,
+            edgeId: edge.id,
+            signalTag: edge.signalTag,
+          })
+        }
+
+        spawnPackets(edge, addPacket)
+      }
+
+      packetRuntimes.forEach((packet, index) => {
+        const previous = previousPacketTs[index]
+        if (previous !== undefined) packet.t = previous
+      })
+    }
+
+    const rebuild = () => {
+      rebuildNodes()
+      rebuildEdges()
+    }
+
+    const applyBackground = (color: string) => {
+      const next = sceneBackgroundColor(color)
+      if (scene.background instanceof THREE.Color) {
+        scene.background.set(next)
+      } else {
+        scene.background = new THREE.Color(next)
+      }
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.set(next)
+      }
+      if (floor.material instanceof THREE.MeshBasicMaterial) {
+        floor.material.color.set(next)
+      }
+    }
+
+    applyBackgroundRef.current = applyBackground
+    rebuildRef.current = rebuild
+    rebuild()
+    resize()
+
+    const connectedToSelection = (nodeId: string): boolean => {
+      const selected = selectedNodeIdRef.current
+      if (!selected) return false
+      if (nodeId === selected) return true
+      return edgesRef.current.some(
+        (edge) =>
+          (edge.source === selected && edge.target === nodeId) ||
+          (edge.target === selected && edge.source === nodeId),
+      )
+    }
+
+    const nodeMatchesSignal = (nodeId: string, signal: string): boolean =>
+      edgesRef.current.some(
+        (edge) =>
+          edge.signalTag === signal && (edge.source === nodeId || edge.target === nodeId),
+      )
+
+    const updateLabels = () => {
+      const width = container.clientWidth
+      const height = container.clientHeight
+      const labels = overlay.querySelectorAll<HTMLElement>('[data-label-id]')
+      labels.forEach((label) => {
+        const id = label.dataset.labelId
+        const node = nodesRef.current.find((entry) => entry.id === id)
+        if (!node) {
+          label.style.opacity = '0'
+          return
+        }
+        projected.set(node.position[0], node.position[1] + LABEL_Y_OFFSET, node.position[2])
+        projected.project(camera)
+        const x = THREE.MathUtils.clamp((projected.x * 0.5 + 0.5) * width, 72, width - 72)
+        const y = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * height, 18, height - 36)
+        const behind = projected.z > 1
+        label.style.transform = `translate(-50%, 6px) translate(${x}px, ${y}px)`
+        label.style.opacity = behind ? '0' : '1'
+      })
+    }
+
+    const animate = () => {
+      if (disposed) return
+      frameId = window.requestAnimationFrame(animate)
+      timer.update()
+      const delta = Math.min(timer.getDelta(), 0.05)
+      const elapsed = timer.getElapsed()
+      const load = trafficModeRef.current === 'high' ? HIGH_LOAD_MULTIPLIER : 1
+      const signal = selectedSignalRef.current
+      const selected = selectedNodeIdRef.current
+      const alerting = alertActiveRef.current
+
+      const spin = Number.isFinite(spinSpeedRef.current) ? spinSpeedRef.current : DEFAULT_SPIN_SPEED
+
+      if (autoRotateRef.current && !orbit.dragging && !nodeDrag) {
+        orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
+        applyCamera(camera, orbit)
+      }
+
+      for (const runtime of nodeRuntimes) {
+        if (autoRotateRef.current) {
+          runtime.group.rotation.y += delta * 0.35 * load * spin
+        }
+        const matchesSignal = !signal || nodeMatchesSignal(runtime.id, signal)
+        const selectedRelated = !selected || connectedToSelection(runtime.id)
+        const dimmed = !matchesSignal || !selectedRelated
+        const bodyMaterial = runtime.body.material
+        const wireMaterial = runtime.wire.material
+        if (bodyMaterial instanceof THREE.MeshStandardMaterial) {
+          bodyMaterial.emissiveIntensity = dimmed
+            ? 0.08
+            : runtime.id === selected
+              ? 0.22
+              : runtime.baseEmissive
+          bodyMaterial.transparent = dimmed
+          bodyMaterial.opacity = dimmed ? 0.28 : 1
+        }
+        if (wireMaterial instanceof THREE.MeshBasicMaterial) {
+          wireMaterial.opacity = 0
+        }
+        if (runtime.pulseRing) {
+          const pulse = 1 + Math.sin(elapsed * 2.4 * load) * 0.12
+          runtime.pulseRing.scale.setScalar(pulse)
+          const material = runtime.pulseRing.material
+          if (material instanceof THREE.MeshBasicMaterial) {
+            material.opacity = dimmed ? 0.1 : 0.42 + Math.sin(elapsed * 2.4 * load) * 0.14
+          }
+        }
+        if (runtime.alertRing) {
+          const material = runtime.alertRing.material
+          if (material instanceof THREE.MeshBasicMaterial) {
+            if (alerting) {
+              const pulse = 1 + Math.sin(elapsed * 5.2 * load) * 0.16
+              runtime.alertRing.scale.setScalar(pulse)
+              material.opacity = 0.45 + Math.sin(elapsed * 5.2 * load) * 0.4
+            } else {
+              runtime.alertRing.scale.setScalar(1)
+              material.opacity = 0
+            }
+          }
+        }
+      }
+
+      for (const runtime of edgeRuntimes) {
+        const matchesSignal = !signal || runtime.signalTag === signal
+        const selectedRelated =
+          !selected || runtime.source === selected || runtime.target === selected
+        const dimmed = !matchesSignal || !selectedRelated
+        const material = runtime.mesh.material
+        if (material instanceof THREE.MeshBasicMaterial) {
+          material.opacity = dimmed ? 0.08 : selectedRelated && selected ? 0.78 : runtime.baseOpacity
+        }
+      }
+
+      for (const packet of packetRuntimes) {
+        const matchesSignal = !signal || packet.signalTag === signal
+        const selectedRelated =
+          !selected ||
+          edgesRef.current.some(
+            (edge) =>
+              edge.id === packet.edgeId && (edge.source === selected || edge.target === selected),
+          )
+        const visible = matchesSignal && selectedRelated
+        packet.mesh.visible = visible
+        if (!visible) continue
+        const direction = packet.reverse ? -1 : 1
+        packet.t += direction * packet.speed * load * delta
+        if (packet.t > 1) packet.t -= 1
+        if (packet.t < 0) packet.t += 1
+        packet.mesh.position.copy(packet.curve.getPoint(packet.t))
+      }
+
+      updateLabels()
+      renderer.render(scene, camera)
+    }
+
+    const setPointerFromEvent = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect()
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
+      raycaster.setFromCamera(pointer, camera)
+    }
+
+    const pickNode = (clientX: number, clientY: number) => {
+      setPointerFromEvent(clientX, clientY)
+      const meshes = nodeRuntimes.flatMap((runtime) => [runtime.body, runtime.wire])
+      const hits = raycaster.intersectObjects(meshes, false)
+      const hit = hits[0]
+      const nodeId = hit?.object.userData.nodeId
+      if (!hit || typeof nodeId !== 'string') return null
+      return { nodeId, point: hit.point.clone() }
+    }
+
+    const hitTest = (clientX: number, clientY: number) => {
+      const picked = pickNode(clientX, clientY)
+      if (picked) {
+        selectNodeRef.current(picked.nodeId)
+        setEditModeRef.current(true)
+      } else {
+        selectNodeRef.current(null)
+      }
+    }
+
+    const applyDraggedNodePosition = (clientX: number, clientY: number) => {
+      const drag = nodeDrag
+      if (!drag) return
+      setPointerFromEvent(clientX, clientY)
+      const intersection = new THREE.Vector3()
+      if (!raycaster.ray.intersectPlane(drag.plane, intersection)) return
+      const next = intersection.add(drag.offset)
+      const position = clampNodePosition([next.x, next.y, next.z])
+      nodesRef.current = nodesRef.current.map((node) =>
+        node.id === drag.id ? { ...node, position } : node,
+      )
+      const runtime = nodeRuntimes.find((entry) => entry.id === drag.id)
+      runtime?.group.position.set(position[0], position[1], position[2])
+      rebuildEdges()
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      try {
+        canvas.setPointerCapture(event.pointerId)
+      } catch {
+        // Ignore capture failures from inactive pointers.
+      }
+      orbit.moved = false
+      orbit.lastX = event.clientX
+      orbit.lastY = event.clientY
+
+      const picked = pickNode(event.clientX, event.clientY)
+      if (picked) {
+        const runtime = nodeRuntimes.find((entry) => entry.id === picked.nodeId)
+        if (runtime) {
+          const normal = new THREE.Vector3()
+          camera.getWorldDirection(normal)
+          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, runtime.group.position)
+          nodeDrag = {
+            id: picked.nodeId,
+            plane,
+            offset: runtime.group.position.clone().sub(picked.point),
+            moved: false,
+            historyRecorded: false,
+          }
+          draggingNodeRef.current = true
+          orbit.dragging = false
+          canvas.style.cursor = 'grabbing'
+          selectNodeRef.current(picked.nodeId)
+          setEditModeRef.current(true)
+          return
+        }
+      }
+
+      nodeDrag = null
+      draggingNodeRef.current = false
+      orbit.dragging = true
+      canvas.style.cursor = 'grabbing'
+    }
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (nodeDrag) {
+        const dx = event.clientX - orbit.lastX
+        const dy = event.clientY - orbit.lastY
+        if (Math.hypot(dx, dy) > 3) {
+          nodeDrag.moved = true
+          orbit.moved = true
+          if (!nodeDrag.historyRecorded) {
+            checkpointHistoryRef.current()
+            nodeDrag.historyRecorded = true
+          }
+        }
+        orbit.lastX = event.clientX
+        orbit.lastY = event.clientY
+        if (nodeDrag.moved) applyDraggedNodePosition(event.clientX, event.clientY)
+        return
+      }
+
+      if (!orbit.dragging) {
+        const hovering = pickNode(event.clientX, event.clientY)
+        canvas.style.cursor = hovering ? 'grab' : 'default'
+        return
+      }
+      const dx = event.clientX - orbit.lastX
+      const dy = event.clientY - orbit.lastY
+      if (Math.hypot(dx, dy) > 3) orbit.moved = true
+      orbit.lastX = event.clientX
+      orbit.lastY = event.clientY
+      orbit.theta -= dx * 0.0055
+      orbit.phi = THREE.MathUtils.clamp(orbit.phi + dy * 0.0045, 0.22, Math.PI / 2 - 0.08)
+      applyCamera(camera, orbit)
+    }
+
+    const onPointerUp = (event: PointerEvent) => {
+      if (canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId)
+      }
+      if (nodeDrag) {
+        const dragged = nodeDrag
+        nodeDrag = null
+        draggingNodeRef.current = false
+        canvas.style.cursor = 'grab'
+        if (dragged.moved) {
+          const node = nodesRef.current.find((entry) => entry.id === dragged.id)
+          if (node) moveNodeRef.current(dragged.id, node.position)
+        } else {
+          hitTest(event.clientX, event.clientY)
+        }
+        return
+      }
+      const wasDrag = orbit.moved
+      orbit.dragging = false
+      canvas.style.cursor = 'default'
+      if (!wasDrag) hitTest(event.clientX, event.clientY)
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.012, 8, 36)
+      applyCamera(camera, orbit)
+    }
+
+    const activePointers = new Map<number, PointerEvent>()
+
+    const onPointerDownCapture = (event: PointerEvent) => {
+      activePointers.set(event.pointerId, event)
+      if (activePointers.size === 2) {
+        const points = [...activePointers.values()]
+        const first = points[0]
+        const second = points[1]
+        if (first && second) {
+          orbit.pinchDistance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)
+        }
+        orbit.dragging = false
+        nodeDrag = null
+        draggingNodeRef.current = false
+        return
+      }
+      onPointerDown(event)
+    }
+
+    const onPointerMoveCapture = (event: PointerEvent) => {
+      if (activePointers.has(event.pointerId)) {
+        activePointers.set(event.pointerId, event)
+      }
+      if (activePointers.size === 2) {
+        const points = [...activePointers.values()]
+        const first = points[0]
+        const second = points[1]
+        if (first && second && orbit.pinchDistance) {
+          const distance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)
+          const scale = orbit.pinchDistance / Math.max(distance, 1)
+          orbit.radius = THREE.MathUtils.clamp(orbit.radius * scale, 8, 36)
+          orbit.pinchDistance = distance
+          applyCamera(camera, orbit)
+        }
+        return
+      }
+      onPointerMove(event)
+    }
+
+    const onPointerUpCapture = (event: PointerEvent) => {
+      activePointers.delete(event.pointerId)
+      if (activePointers.size < 2) orbit.pinchDistance = null
+      if (activePointers.size === 0) onPointerUp(event)
+    }
+
+    canvas.style.touchAction = 'none'
+    canvas.addEventListener('pointerdown', onPointerDownCapture)
+    canvas.addEventListener('pointermove', onPointerMoveCapture)
+    canvas.addEventListener('pointerup', onPointerUpCapture)
+    canvas.addEventListener('pointercancel', onPointerUpCapture)
+    canvas.addEventListener('wheel', onWheel, { passive: false })
+
+    const resizeObserver = new ResizeObserver(resize)
+    resizeObserver.observe(container)
+    window.addEventListener('resize', resize)
+
+    animate()
+
+    return () => {
+      disposed = true
+      window.cancelAnimationFrame(frameId)
+      rebuildRef.current = null
+      applyBackgroundRef.current = null
+      rendererRef.current = null
+      resizeObserver.disconnect()
+      window.removeEventListener('resize', resize)
+      canvas.removeEventListener('pointerdown', onPointerDownCapture)
+      canvas.removeEventListener('pointermove', onPointerMoveCapture)
+      canvas.removeEventListener('pointerup', onPointerUpCapture)
+      canvas.removeEventListener('pointercancel', onPointerUpCapture)
+      canvas.removeEventListener('wheel', onWheel)
+      clearGroup(nodesGroup)
+      clearGroup(edgesGroup)
+      clearGroup(packetsGroup)
+      scene.remove(floor, grid, ambient, directional, point, nodesGroup, edgesGroup, packetsGroup)
+      floor.geometry.dispose()
+      if (floor.material instanceof THREE.Material) floor.material.dispose()
+      grid.geometry.dispose()
+      disposeGridMaterial(grid)
+      timer.dispose()
+      renderer.dispose()
+      scene.clear()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (draggingNodeRef.current) return
+    rebuildRef.current?.()
+  }, [nodes, edges])
+
+  useEffect(() => {
+    applyBackgroundRef.current?.(backgroundColor)
+  }, [backgroundColor])
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative h-full w-full overflow-hidden"
+      style={{ background: sceneBackgroundColor(backgroundColor) }}
+    >
+      <canvas ref={canvasRef} className="block h-full w-full" />
+      <div ref={overlayRef} className="pointer-events-none absolute inset-0 overflow-hidden">
+        {nodes.map((node) => {
+          const dimmed =
+            (selectedSignal !== null &&
+              !edges.some(
+                (edge) =>
+                  edge.signalTag === selectedSignal &&
+                  (edge.source === node.id || edge.target === node.id),
+              )) ||
+            (selectedNodeId !== null &&
+              selectedNodeId !== node.id &&
+              !edges.some(
+                (edge) =>
+                  (edge.source === selectedNodeId && edge.target === node.id) ||
+                  (edge.target === selectedNodeId && edge.source === node.id),
+              ))
+          return (
+            <div
+              key={node.id}
+              data-label-id={node.id}
+              className="absolute left-0 top-0 text-center"
+              style={{
+                opacity: 0,
+              }}
+            >
+              <div
+                className="whitespace-nowrap font-mono text-[11px] font-medium tracking-wide text-[#EDE6D9]"
+                style={{ opacity: dimmed ? 0.35 : 1 }}
+              >
+                {node.label}
+              </div>
+              <div
+                className="hidden whitespace-nowrap font-mono text-[9px] text-[#8aa0a6] sm:block"
+                style={{ opacity: dimmed ? 0.28 : 1 }}
+              >
+                {node.subtitle}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+})
+
+function spawnPackets(
+  edge: EdgeConfig,
+  addPacket: (color: string, reverse: boolean, offset: number) => void,
+): void {
+  if (edge.flowDirection === 'forward') {
+    addPacket(edge.color, false, 0)
+    return
+  }
+  if (edge.flowDirection === 'backward') {
+    addPacket(edge.responseColor ?? edge.color, true, 1)
+    return
+  }
+  addPacket(edge.color, false, 0)
+  addPacket(edge.responseColor ?? DEFAULT_RESPONSE_COLOR, true, 0.5)
+}
+
+function disposeGridMaterial(grid: THREE.GridHelper): void {
+  const material = grid.material
+  if (Array.isArray(material)) {
+    material.forEach((entry) => entry.dispose())
+    return
+  }
+  material.dispose()
+}
