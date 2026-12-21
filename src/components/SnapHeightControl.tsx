@@ -13,9 +13,9 @@ export function SnapHeightControl({ compact = false }: { compact?: boolean }) {
   if (selectedNodeIds.length < 2) return null
 
   return (
-    <div className={compact ? 'mt-2' : 'space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3'}>
+    <div className={compact ? 'mt-2' : 'space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3'}>
       {!compact && (
-        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-500">Snap height</div>
+        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Snap height</div>
       )}
       <div className="flex items-center gap-1.5">
         <input
@@ -26,16 +26,16 @@ export function SnapHeightControl({ compact = false }: { compact?: boolean }) {
           value={height}
           aria-label="Snap height"
           onChange={(event) => setHeight(Number(event.target.value))}
-          className={`min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-xs outline-none ${
+          className={`min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-[11px] outline-none ${
             compact
-              ? 'border-[#3a5558] bg-[#0d181a] text-[#EDE6D9] focus:border-sky-400'
-              : 'border-[#2c2c35] bg-[#1a1a1f] text-zinc-100 focus:border-sky-400'
+              ? 'border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text)] focus:border-[var(--theme-accent)]'
+              : 'border-[var(--theme-border)] bg-[var(--theme-panel)] text-[var(--theme-text)] focus:border-[var(--theme-accent)]'
           }`}
         />
         <button
           type="button"
           onClick={() => snapSelectedToHeight(height)}
-          className="rounded-md bg-[#38bdf8] px-2 py-1 font-mono text-[10px] font-semibold text-[#0d0d10]"
+          className="rounded-md bg-[var(--theme-accent)] px-2 py-1 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
         >
           Snap height
         </button>

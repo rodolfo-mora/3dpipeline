@@ -5,6 +5,7 @@ import { PipelineScene3D, type PipelineSceneHandle } from './components/Pipeline
 import { SignalLegend } from './components/SignalLegend'
 import { SnapHeightControl } from './components/SnapHeightControl'
 import { clampEditorWidth } from './lib/constants'
+import { applyTheme } from './lib/theme'
 import { usePipelineStore } from './store/usePipelineStore'
 
 export default function App() {
@@ -13,6 +14,9 @@ export default function App() {
   const editorWidth = usePipelineStore((state) => state.editorWidth)
   const setEditorWidth = usePipelineStore((state) => state.setEditorWidth)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
+  const themeWindow = usePipelineStore((state) => state.themeWindow)
+  const themePanel = usePipelineStore((state) => state.themePanel)
+  const themeAccent = usePipelineStore((state) => state.themeAccent)
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
   const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
   const nodes = usePipelineStore((state) => state.nodes)
@@ -25,6 +29,10 @@ export default function App() {
   const connectionCount = selectedNode
     ? edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).length
     : 0
+
+  useEffect(() => {
+    applyTheme({ window: themeWindow, panel: themePanel, accent: themeAccent })
+  }, [themeWindow, themePanel, themeAccent])
 
   useEffect(() => {
     if (!toast) return
@@ -78,17 +86,17 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-[#070c0e] text-[#EDE6D9]">
+    <div className="flex h-full flex-col bg-[var(--theme-window)] text-[var(--theme-text)]">
       <ControlBar sceneRef={sceneRef} />
       <div className="relative flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1 p-2 md:p-3">
           <div
-            className="relative h-full overflow-hidden rounded-[10px] border border-[#2a4548]"
+            className="relative h-full overflow-hidden rounded-[10px] border border-[var(--theme-border)]"
             style={{ background: /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(backgroundColor) ? backgroundColor : '#070c0e' }}
           >
             <div className="absolute inset-0">
               <PipelineScene3D ref={sceneRef} />
-              <div className="pointer-events-none absolute left-3 top-3 hidden rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] px-2 py-1 font-mono text-[9px] text-[#8aa0a6] sm:block">
+              <div className="pointer-events-none absolute left-3 top-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block">
                 Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · Scroll to zoom
               </div>
               {alertActive && (
@@ -99,22 +107,22 @@ export default function App() {
             </div>
 
             {(selectedNodeIds?.length ?? 0) > 1 ? (
-              <div className="absolute bottom-3 left-3 z-20 w-[min(92vw,280px)] rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] p-2.5">
-                <div className="font-mono text-[11px] font-medium text-[#EDE6D9]">{selectedNodeIds.length} nodes selected</div>
-                <div className="mt-1 font-mono text-[10px] text-[#8aa0a6]">Drag any selected node to move the group.</div>
+              <div className="absolute bottom-3 left-3 z-20 w-[min(92vw,280px)] rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] p-2.5">
+                <div className="font-mono text-[10px] font-medium text-[var(--theme-text)]">{selectedNodeIds.length} nodes selected</div>
+                <div className="mt-1 font-mono text-[10px] text-[var(--theme-muted)]">Drag any selected node to move the group.</div>
                 <SnapHeightControl key={selectedNodeIds.join('|')} compact />
               </div>
             ) : selectedNode ? (
-              <div className="absolute bottom-3 left-3 z-20 w-[min(92vw,260px)] rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] p-2.5">
+              <div className="absolute bottom-3 left-3 z-20 w-[min(92vw,260px)] rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] p-2.5">
                 <div className="flex items-start gap-2">
                   <span
                     className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
                     style={{ background: selectedNode.color }}
                   />
                   <div className="min-w-0">
-                    <div className="truncate font-mono text-[11px] font-medium text-[#EDE6D9]">{selectedNode.label}</div>
-                    <div className="truncate font-mono text-[10px] text-[#8aa0a6]">{selectedNode.subtitle}</div>
-                    <div className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-[#8aa0a6]">
+                    <div className="truncate font-mono text-[10px] font-medium text-[var(--theme-text)]">{selectedNode.label}</div>
+                    <div className="truncate font-mono text-[10px] text-[var(--theme-muted)]">{selectedNode.subtitle}</div>
+                    <div className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--theme-muted)]">
                       {selectedNode.shape} · {connectionCount} links
                     </div>
                   </div>
@@ -134,7 +142,7 @@ export default function App() {
               aria-label="Resize editor"
               title="Drag to resize editor"
               onPointerDown={startEditorResize}
-              className="absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize border-0 bg-transparent p-0 hover:bg-[#69BFE0]/30"
+              className="absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize border-0 bg-transparent p-0 hover:bg-[var(--theme-accent)]/30"
             />
             <EditorPanel />
           </div>
@@ -144,7 +152,7 @@ export default function App() {
       <SignalLegend />
 
       {toast && (
-        <div className="pointer-events-none absolute bottom-12 right-4 z-40 rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] px-2.5 py-1.5 font-mono text-[11px] text-[#EDE6D9]">
+        <div className="pointer-events-none absolute bottom-12 right-4 z-40 rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--theme-text)]">
           {toast}
         </div>
       )}

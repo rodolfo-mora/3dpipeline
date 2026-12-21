@@ -1,5 +1,16 @@
-import { GROUP_LABEL_Y_OFFSET, clampLabelPosition } from './constants'
+import {
+  DEFAULT_LABEL_COLOR,
+  DEFAULT_LABEL_FONT_SIZE,
+  GROUP_LABEL_Y_OFFSET,
+  clampLabelFontSize,
+  clampLabelPosition,
+} from './constants'
 import type { GroupLabel, NodeConfig, Vec3 } from '../types/pipeline'
+
+export interface GroupLabelStyle {
+  color: string
+  fontSize: number
+}
 
 function isVec3(value: unknown): value is Vec3 {
   return (
@@ -20,7 +31,13 @@ export function isGroupLabel(value: unknown): value is GroupLabel {
     typeof value.text === 'string' &&
     Array.isArray(value.nodeIds) &&
     value.nodeIds.every((id) => typeof id === 'string') &&
-    (!('position' in value) || value.position === undefined || isVec3(value.position))
+    (!('position' in value) || value.position === undefined || isVec3(value.position)) &&
+    (!('color' in value) ||
+      value.color === undefined ||
+      (typeof value.color === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value.color))) &&
+    (!('fontSize' in value) ||
+      value.fontSize === undefined ||
+      (typeof value.fontSize === 'number' && Number.isFinite(value.fontSize)))
   )
 }
 
@@ -39,15 +56,31 @@ export function groupLabelPosition(label: GroupLabel, nodes: NodeConfig[]): Vec3
   return [total[0] / members.length, total[1] + GROUP_LABEL_Y_OFFSET, total[2] / members.length]
 }
 
-export function normalizeGroupLabel(label: GroupLabel, nodes: NodeConfig[], index = 0): GroupLabel {
+export function normalizeGroupLabel(
+  label: GroupLabel,
+  nodes: NodeConfig[],
+  index = 0,
+  style?: GroupLabelStyle,
+): GroupLabel {
   const fallback = groupLabelPosition(label, nodes) ?? defaultGroupLabelPosition(index)
+  const color =
+    typeof label.color === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(label.color)
+      ? label.color
+      : (style?.color ?? DEFAULT_LABEL_COLOR)
+  const fontSize = clampLabelFontSize(label.fontSize ?? style?.fontSize ?? DEFAULT_LABEL_FONT_SIZE)
   return {
     ...label,
     position: clampLabelPosition(isVec3(label.position) ? label.position : fallback),
+    color,
+    fontSize,
   }
 }
 
-export function pruneGroupLabels(labels: GroupLabel[], nodes: NodeConfig[]): GroupLabel[] {
+export function pruneGroupLabels(
+  labels: GroupLabel[],
+  nodes: NodeConfig[],
+  style?: GroupLabelStyle,
+): GroupLabel[] {
   const ids = new Set(nodes.map((node) => node.id))
   return labels.map((label, index) =>
     normalizeGroupLabel(
@@ -57,6 +90,7 @@ export function pruneGroupLabels(labels: GroupLabel[], nodes: NodeConfig[]): Gro
       },
       nodes,
       index,
+      style,
     ),
   )
 }

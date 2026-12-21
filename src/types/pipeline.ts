@@ -50,6 +50,14 @@ export const FLOW_DIRECTIONS = ['forward', 'backward', 'bidirectional'] as const
 
 export type FlowDirection = (typeof FLOW_DIRECTIONS)[number]
 
+export const LINE_STYLES = ['solid', 'dotted'] as const
+
+export type LineStyle = (typeof LINE_STYLES)[number]
+
+export const PACKET_SHAPES = ['sphere', 'box', 'octahedron', 'icosahedron', 'cone', 'cylinder'] as const
+
+export type PacketShape = (typeof PACKET_SHAPES)[number]
+
 export const SIGNAL_CATEGORIES = [
   'metrics',
   'logs',
@@ -88,6 +96,10 @@ export interface EdgeConfig {
   packetSpeed: number
   signalTag: string
   flowDirection: FlowDirection
+  lineWidth?: number
+  lineStyle?: LineStyle
+  packetSize?: number
+  packetShape?: PacketShape
 }
 
 export interface GroupLabel {
@@ -95,6 +107,8 @@ export interface GroupLabel {
   text: string
   nodeIds: string[]
   position: Vec3
+  color?: string
+  fontSize?: number
 }
 
 export interface PipelineSnapshot {
@@ -103,6 +117,16 @@ export interface PipelineSnapshot {
   groupLabels?: GroupLabel[]
   backgroundColor?: string
   labelColor?: string
+  labelFontSize?: number
+  themeWindow?: string
+  themePanel?: string
+  themeAccent?: string
+  spinSpeed?: number
+  cameraView?: CameraView | null
+  trafficMode?: TrafficMode
+  alertActive?: boolean
+  autoRotate?: boolean
+  selectedSignal?: string | null
 }
 
 export interface PipelinePreset {
@@ -129,6 +153,7 @@ export const COLOR_PALETTE = [
   '#F27570',
   '#EDE6D9',
   '#8aa0a6',
+  '#0F172A',
 ] as const
 
 export const COLOR_SWATCHES = [

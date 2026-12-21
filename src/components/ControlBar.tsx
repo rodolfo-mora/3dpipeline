@@ -24,14 +24,16 @@ interface ControlBarProps {
 }
 
 const idleButton =
-  'inline-flex items-center gap-1.5 rounded-[5px] border border-[#3a5558] bg-transparent px-2 py-1 font-mono text-[10px] text-[#EDE6D9]'
+  'inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] bg-transparent px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]'
 
 export function ControlBar({ sceneRef }: ControlBarProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const fileMenuRef = useRef<HTMLDivElement>(null)
   const [recording, setRecording] = useState(false)
   const [savedPipelines, setSavedPipelines] = useState<SavedPipelineSummary[]>([])
   const [panelOpen, setPanelOpen] = useState(false)
+  const [fileMenuOpen, setFileMenuOpen] = useState(false)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
@@ -75,14 +77,20 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   }, [setToast])
 
   useEffect(() => {
-    if (!panelOpen) return
+    if (!panelOpen && !fileMenuOpen) return
     const onPointerDown = (event: PointerEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
+      if (panelOpen && panelRef.current && !panelRef.current.contains(event.target as Node)) {
         setPanelOpen(false)
+      }
+      if (fileMenuOpen && fileMenuRef.current && !fileMenuRef.current.contains(event.target as Node)) {
+        setFileMenuOpen(false)
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPanelOpen(false)
+      if (event.key === 'Escape') {
+        setPanelOpen(false)
+        setFileMenuOpen(false)
+      }
     }
     window.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -90,7 +98,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
       window.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [panelOpen])
+  }, [panelOpen, fileMenuOpen])
 
   const exportJson = () => {
     const snapshot = exportSnapshot()
@@ -138,21 +146,21 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   }
 
   return (
-    <header className="relative z-50 border-b border-[#2a4548] bg-[#122022] px-3 py-2 md:px-4">
+    <header className="relative z-50 border-b border-[var(--theme-border)] bg-[var(--theme-panel)] px-3 py-2 md:px-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-2 flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-[#3a5558] bg-[#0d181a]">
-            <Activity size={14} className="text-[#69BFE0]" />
+          <div className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-[var(--theme-border)] bg-[var(--theme-surface)]">
+            <Activity size={14} className="text-[var(--theme-accent)]" />
           </div>
           <div>
-            <div className="text-[13px] font-semibold text-[#EDE6D9]">3D Pipeline</div>
-            <div className="hidden font-mono text-[9px] uppercase tracking-[0.16em] text-[#8aa0a6] sm:block">
+            <div className="text-[12px] font-semibold text-[var(--theme-text)]">3D Pipeline</div>
+            <div className="hidden font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--theme-muted)] sm:block">
               System flow visualizer
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 rounded-full border border-[#3a5558] px-2 py-0.5">
+        <div className="flex items-center gap-2 rounded-full border border-[var(--theme-border)] px-2 py-0.5">
           <span className="relative flex h-1.5 w-1.5">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#51CFAC] opacity-50" />
             <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#51CFAC]" />
@@ -162,7 +170,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
           </span>
         </div>
 
-        <div className="rounded-full border border-[#3a5558] px-2 py-0.5 font-mono text-[10px] text-[#EDE6D9]">
+        <div className="rounded-full border border-[var(--theme-border)] px-2 py-0.5 font-mono text-[10px] text-[var(--theme-text)]">
           {eps.toLocaleString()} eps
         </div>
 
@@ -170,7 +178,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
           <button
             type="button"
             onClick={toggleEditMode}
-            className={`${idleButton} ${editMode ? 'border-[#69BFE0] text-[#69BFE0]' : ''}`}
+            className={`${idleButton} ${editMode ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
           >
             <PanelRight size={12} />
             Edit Mode
@@ -193,12 +201,12 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
           <button
             type="button"
             onClick={toggleAutoRotate}
-            className={`${idleButton} ${autoRotate ? '' : 'border-[#69BFE0] text-[#69BFE0]'}`}
+            className={`${idleButton} ${autoRotate ? '' : 'border-[var(--theme-accent)] text-[var(--theme-accent)]'}`}
           >
             {autoRotate ? <Pause size={12} /> : <Play size={12} />}
             {autoRotate ? 'Stop spin' : 'Start spin'}
           </button>
-          <label className="inline-flex items-center gap-1.5 rounded-[5px] border border-[#3a5558] px-2 py-1 font-mono text-[10px] text-[#EDE6D9]">
+          <label className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
             Spin
             <input
               type="range"
@@ -210,13 +218,13 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
               className="w-16"
               aria-label="Spin speed"
             />
-            <span className="w-8 text-right text-[#8aa0a6]">{spinSpeed.toFixed(2)}x</span>
+            <span className="w-8 text-right text-[var(--theme-muted)]">{spinSpeed.toFixed(2)}x</span>
           </label>
           <div className="relative" ref={panelRef}>
             <button
               type="button"
               onClick={() => setPanelOpen((open) => !open)}
-              className={`${idleButton} ${panelOpen ? 'border-[#69BFE0] text-[#69BFE0]' : ''}`}
+              className={`${idleButton} ${panelOpen ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
               aria-expanded={panelOpen}
               aria-haspopup="dialog"
             >
@@ -231,29 +239,74 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
               />
             )}
           </div>
-          <button type="button" onClick={() => fileRef.current?.click()} className={idleButton}>
-            <FolderOpen size={12} />
-            Import
-          </button>
-          <button type="button" onClick={exportJson} className={idleButton}>
-            <Download size={12} />
-            Export
-          </button>
-          <button type="button" onClick={resetToPreset} className={idleButton}>
-            <RotateCcw size={12} />
-            Reset
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void record()
-            }}
-            disabled={recording}
-            className={`${idleButton} disabled:opacity-60`}
-          >
-            <Video size={12} />
-            {recording ? 'Recording…' : 'Record 5s'}
-          </button>
+          <div className="relative" ref={fileMenuRef}>
+            <button
+              type="button"
+              onClick={() => setFileMenuOpen((open) => !open)}
+              className={`${idleButton} ${fileMenuOpen ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
+              aria-expanded={fileMenuOpen}
+              aria-haspopup="menu"
+            >
+              <FolderOpen size={12} />
+              {recording ? 'Recording…' : 'File'}
+            </button>
+            {fileMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-[calc(100%+6px)] z-50 w-40 rounded-[8px] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-1.5 shadow-2xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setFileMenuOpen(false)
+                    fileRef.current?.click()
+                  }}
+                  className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1.5 text-left font-mono text-[10px] text-[var(--theme-text)] hover:bg-[var(--theme-panel)]"
+                >
+                  <FolderOpen size={12} />
+                  Import
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setFileMenuOpen(false)
+                    exportJson()
+                  }}
+                  className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1.5 text-left font-mono text-[10px] text-[var(--theme-text)] hover:bg-[var(--theme-panel)]"
+                >
+                  <Download size={12} />
+                  Export
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setFileMenuOpen(false)
+                    void record()
+                  }}
+                  disabled={recording}
+                  className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1.5 text-left font-mono text-[10px] text-[var(--theme-text)] hover:bg-[var(--theme-panel)] disabled:opacity-60"
+                >
+                  <Video size={12} />
+                  Record 5s
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setFileMenuOpen(false)
+                    resetToPreset()
+                  }}
+                  className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1.5 text-left font-mono text-[10px] text-[var(--theme-text)] hover:bg-[var(--theme-panel)]"
+                >
+                  <RotateCcw size={12} />
+                  Reset
+                </button>
+              </div>
+            )}
+          </div>
           <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={onImport} />
         </div>
       </div>

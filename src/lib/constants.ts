@@ -1,6 +1,9 @@
 export const STORAGE_KEY = 'pipeline-3d-visualizer-ref-2'
 export const DEFAULT_BACKGROUND_COLOR = '#070c0e'
 export const DEFAULT_LABEL_COLOR = '#EDE6D9'
+export const DEFAULT_LABEL_FONT_SIZE = 10
+export const MIN_LABEL_FONT_SIZE = 8
+export const MAX_LABEL_FONT_SIZE = 20
 export const DEFAULT_EDITOR_WIDTH = 340
 export const MIN_EDITOR_WIDTH = 260
 export const MAX_EDITOR_WIDTH = 640
@@ -14,7 +17,7 @@ export const MOBILE_CAMERA_RADIUS = 24.5
 export const MIN_CAMERA_PHI = 0.22
 export const MAX_CAMERA_PHI = Math.PI / 2 - 0.08
 export const MIN_CAMERA_RADIUS = 8
-export const MAX_CAMERA_RADIUS = 36
+export const MAX_CAMERA_RADIUS = 56
 export const FOG_DENSITY = 0.022
 export const GRID_Y = -0.7
 export const MIN_NODE_Y = GRID_Y + 0.64
@@ -35,6 +38,11 @@ export function clampLabelPosition(position: [number, number, number]): [number,
     Math.min(8, Math.max(GRID_Y + 0.2, position[1])),
     Math.min(16, Math.max(-16, position[2])),
   ]
+}
+
+export function clampLabelFontSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_LABEL_FONT_SIZE
+  return Math.min(MAX_LABEL_FONT_SIZE, Math.max(MIN_LABEL_FONT_SIZE, Math.round(value)))
 }
 
 export function clampSpinSpeed(value: number): number {
@@ -75,6 +83,24 @@ export const NORMAL_EPS = 14280
 export const HIGH_EPS = 42800
 export const HIGH_LOAD_MULTIPLIER = 2.6
 export const HIGH_LOAD_PACKET_COPIES = 3
+export const DEFAULT_LINE_WIDTH = 0.02
+export const MIN_LINE_WIDTH = 0.006
+export const MAX_LINE_WIDTH = 0.09
+export const DEFAULT_PACKET_SIZE = 0.055
+export const MIN_PACKET_SIZE = 0.02
+export const MAX_PACKET_SIZE = 0.18
+export const DEFAULT_LINE_STYLE = 'solid'
+export const DEFAULT_PACKET_SHAPE = 'sphere'
+
+export function clampLineWidth(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_LINE_WIDTH
+  return Math.min(MAX_LINE_WIDTH, Math.max(MIN_LINE_WIDTH, value))
+}
+
+export function clampPacketSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_PACKET_SIZE
+  return Math.min(MAX_PACKET_SIZE, Math.max(MIN_PACKET_SIZE, value))
+}
 export const RECORD_DURATION_MS = 5000
 export const RECORD_FILENAME = 'pipeline-3d.webm'
 

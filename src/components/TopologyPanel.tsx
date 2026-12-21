@@ -17,7 +17,7 @@ interface TopologyPanelProps {
 }
 
 const panelButton =
-  'inline-flex items-center justify-center gap-1.5 rounded-[5px] border border-[#3a5558] bg-transparent px-2 py-1 font-mono text-[10px] text-[#EDE6D9] disabled:opacity-60'
+  'inline-flex items-center justify-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] bg-transparent px-2 py-1 font-mono text-[10px] text-[var(--theme-text)] disabled:opacity-60'
 
 export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPanelProps) {
   const presetId = usePipelineStore((state) => state.presetId)
@@ -107,16 +107,16 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
     <div
       role="dialog"
       aria-label="Saved topologies"
-      className="absolute right-0 top-[calc(100%+6px)] z-50 w-[min(92vw,340px)] rounded-[8px] border border-[#3a5558] bg-[#0d181a] p-3 shadow-2xl"
+      className="absolute right-0 top-[calc(100%+6px)] z-50 w-[min(92vw,340px)] rounded-[8px] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3 shadow-2xl"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8aa0a6]">Topologies</div>
+        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Topologies</div>
         <button type="button" onClick={onClose} className={panelButton}>
           Close
         </button>
       </div>
 
-      <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[#8aa0a6]" htmlFor="topology-name">
+      <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]" htmlFor="topology-name">
         Name
       </label>
       <input
@@ -125,7 +125,7 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
         onChange={(event) => setDraftName(event.target.value)}
         placeholder="Type a topology name"
         maxLength={80}
-        className="mb-2 w-full rounded-[5px] border border-[#3a5558] bg-[#122022] px-2 py-1.5 font-mono text-[11px] text-[#EDE6D9] outline-none placeholder:text-[#8aa0a6] focus:border-[#69BFE0]"
+        className="mb-2 w-full rounded-[5px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)] outline-none placeholder:text-[var(--theme-muted)] focus:border-[var(--theme-accent)]"
       />
       <div className="mb-3 flex flex-wrap gap-1.5">
         <button type="button" onClick={() => void saveCurrent(false)} disabled={saving} className={panelButton}>
@@ -137,9 +137,36 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
             Save as new
           </button>
         )}
+        {savedPipelineId && savedPipelineName && pendingDeleteId !== savedPipelineId && (
+          <button
+            type="button"
+            onClick={() => setPendingDeleteId(savedPipelineId)}
+            className={`${panelButton} border-[#F27570] text-[#F27570]`}
+          >
+            <Trash2 size={12} />
+            Delete
+          </button>
+        )}
       </div>
+      {savedPipelineId && savedPipelineName && pendingDeleteId === savedPipelineId && (
+        <div className="mb-3 rounded-[6px] border border-[#F27570] bg-[var(--theme-panel)] px-2 py-1.5">
+          <div className="mb-1.5 font-mono text-[10px] text-[var(--theme-text)]">Delete {savedPipelineName}?</div>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => void removePipeline(savedPipelineId, savedPipelineName)}
+              className={`${panelButton} border-[#F27570] text-[#F27570]`}
+            >
+              Delete
+            </button>
+            <button type="button" onClick={() => setPendingDeleteId(null)} className={panelButton}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
-      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8aa0a6]">Start from</div>
+      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Start from</div>
       <div className="mb-3 flex flex-wrap gap-1.5">
         {PRESETS.map((preset) => (
           <button
@@ -149,38 +176,30 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
               loadPreset(preset.id)
               onClose()
             }}
-            className={`${panelButton} ${presetId === preset.id ? 'border-[#69BFE0] text-[#69BFE0]' : ''}`}
+            className={`${panelButton} ${presetId === preset.id ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
           >
             {preset.name}
           </button>
         ))}
       </div>
 
-      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[#8aa0a6]">Saved</div>
+      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Saved</div>
       {savedPipelines.length === 0 ? (
-        <p className="font-mono text-[11px] text-[#8aa0a6]">No saved topologies yet.</p>
+        <p className="font-mono text-[10px] text-[var(--theme-muted)]">No saved topologies yet.</p>
       ) : (
         <ul className="max-h-56 space-y-1.5 overflow-auto">
           {savedPipelines.map((pipeline) => {
             const active = pipeline.id === savedPipelineId
-            const confirming = pendingDeleteId === pipeline.id
+            const confirming = pendingDeleteId === pipeline.id && pipeline.id !== savedPipelineId
             return (
               <li
                 key={pipeline.id}
-                className={`rounded-[6px] border px-2 py-1.5 ${active ? 'border-[#69BFE0] bg-[#122022]' : 'border-[#2a4548]'}`}
+                className={`rounded-[6px] border px-2 py-1.5 ${active ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)]' : 'border-[var(--theme-border)]'}`}
               >
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void loadPipeline(pipeline.id)}
-                    className="min-w-0 flex-1 truncate text-left font-mono text-[11px] text-[#EDE6D9]"
-                    aria-label={`Load ${pipeline.name}`}
-                  >
-                    <FolderOpen size={12} className="mr-1.5 inline text-[#8aa0a6]" />
-                    {pipeline.name}
-                  </button>
-                  {confirming ? (
-                    <>
+                {confirming ? (
+                  <div className="space-y-1.5">
+                    <div className="font-mono text-[10px] text-[var(--theme-text)]">Delete {pipeline.name}?</div>
+                    <div className="flex gap-1.5">
                       <button
                         type="button"
                         onClick={() => void removePipeline(pipeline.id, pipeline.name)}
@@ -191,18 +210,30 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
                       <button type="button" onClick={() => setPendingDeleteId(null)} className={panelButton}>
                         Cancel
                       </button>
-                    </>
-                  ) : (
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void loadPipeline(pipeline.id)}
+                      className="min-w-0 flex-1 truncate text-left font-mono text-[10px] text-[var(--theme-text)]"
+                      aria-label={`Load ${pipeline.name}`}
+                    >
+                      <FolderOpen size={12} className="mr-1.5 inline text-[var(--theme-muted)]" />
+                      {pipeline.name}
+                    </button>
                     <button
                       type="button"
                       aria-label={`Delete ${pipeline.name}`}
                       onClick={() => setPendingDeleteId(pipeline.id)}
-                      className={panelButton}
+                      className={`${panelButton} border-[#F27570] text-[#F27570]`}
                     >
                       <Trash2 size={12} />
+                      Delete
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </li>
             )
           })}

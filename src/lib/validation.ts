@@ -13,6 +13,7 @@ import {
   type Vec3,
 } from '../types/pipeline'
 import { isGroupLabel, pruneGroupLabels } from './groupLabels'
+import { isLineStyle, isPacketShape, normalizeEdges } from './links'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -88,7 +89,11 @@ export function isEdgeConfig(value: unknown): value is EdgeConfig {
     isVec3(value.curveOffset) &&
     isFiniteNumber(value.packetSpeed) &&
     typeof value.signalTag === 'string' &&
-    isFlowDirection(value.flowDirection)
+    isFlowDirection(value.flowDirection) &&
+    (value.lineWidth === undefined || isFiniteNumber(value.lineWidth)) &&
+    (value.lineStyle === undefined || isLineStyle(value.lineStyle)) &&
+    (value.packetSize === undefined || isFiniteNumber(value.packetSize)) &&
+    (value.packetShape === undefined || isPacketShape(value.packetShape))
   )
 }
 
@@ -98,6 +103,29 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (!value.nodes.every(isNodeConfig) || !value.edges.every(isEdgeConfig)) return false
   if (value.backgroundColor !== undefined && !isHexColor(value.backgroundColor)) return false
   if (value.labelColor !== undefined && !isHexColor(value.labelColor)) return false
+  if (value.themeWindow !== undefined && !isHexColor(value.themeWindow)) return false
+  if (value.themePanel !== undefined && !isHexColor(value.themePanel)) return false
+  if (value.themeAccent !== undefined && !isHexColor(value.themeAccent)) return false
+  if (
+    value.labelFontSize !== undefined &&
+    !(typeof value.labelFontSize === 'number' && Number.isFinite(value.labelFontSize))
+  ) {
+    return false
+  }
+  if (value.spinSpeed !== undefined && !(typeof value.spinSpeed === 'number' && Number.isFinite(value.spinSpeed))) {
+    return false
+  }
+  if (value.cameraView !== undefined && value.cameraView !== null && !isCameraView(value.cameraView)) return false
+  if (value.trafficMode !== undefined && !isTrafficMode(value.trafficMode)) return false
+  if (value.alertActive !== undefined && typeof value.alertActive !== 'boolean') return false
+  if (value.autoRotate !== undefined && typeof value.autoRotate !== 'boolean') return false
+  if (
+    value.selectedSignal !== undefined &&
+    value.selectedSignal !== null &&
+    typeof value.selectedSignal !== 'string'
+  ) {
+    return false
+  }
   if (value.groupLabels !== undefined && (!Array.isArray(value.groupLabels) || !value.groupLabels.every(isGroupLabel))) {
     return false
   }
@@ -113,10 +141,23 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
   if (isPipelineSnapshot(parsed)) {
     return {
       nodes: parsed.nodes,
-      edges: parsed.edges,
-      groupLabels: pruneGroupLabels(parsed.groupLabels ?? [], parsed.nodes),
+      edges: normalizeEdges(parsed.edges),
+      groupLabels: pruneGroupLabels(parsed.groupLabels ?? [], parsed.nodes, {
+        color: parsed.labelColor ?? '#EDE6D9',
+        fontSize: parsed.labelFontSize ?? 10,
+      }),
       backgroundColor: parsed.backgroundColor,
       labelColor: parsed.labelColor,
+      labelFontSize: parsed.labelFontSize,
+      themeWindow: parsed.themeWindow,
+      themePanel: parsed.themePanel,
+      themeAccent: parsed.themeAccent,
+      spinSpeed: parsed.spinSpeed,
+      cameraView: parsed.cameraView,
+      trafficMode: parsed.trafficMode,
+      alertActive: parsed.alertActive,
+      autoRotate: parsed.autoRotate,
+      selectedSignal: parsed.selectedSignal,
     }
   }
 

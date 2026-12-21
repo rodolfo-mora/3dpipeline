@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { NodeShape } from '../types/pipeline'
+import type { NodeShape, PacketShape } from '../types/pipeline'
 
 const LAYERS_DEPTH = 0.36
 const LAYERS_EXTRUDE: THREE.ExtrudeGeometryOptions = {
@@ -510,6 +510,46 @@ function createAgentGeometry(): THREE.BufferGeometry {
   geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
   return geometry
+}
+
+export function createPacketGeometry(shape: PacketShape, size: number): THREE.BufferGeometry {
+  switch (shape) {
+    case 'box':
+      return new THREE.BoxGeometry(size * 1.55, size * 1.55, size * 1.55)
+    case 'octahedron':
+      return new THREE.OctahedronGeometry(size)
+    case 'icosahedron':
+      return new THREE.IcosahedronGeometry(size)
+    case 'cone':
+      return new THREE.ConeGeometry(size * 0.85, size * 2.1, 16)
+    case 'cylinder':
+      return new THREE.CylinderGeometry(size * 0.7, size * 0.7, size * 1.9, 16)
+    case 'sphere':
+    default:
+      return new THREE.SphereGeometry(size, 18, 18)
+  }
+}
+
+export function createDottedLink(
+  curve: THREE.Curve<THREE.Vector3>,
+  width: number,
+  material: THREE.Material,
+): THREE.InstancedMesh {
+  const length = Math.max(curve.getLength(), width * 2)
+  const spacing = Math.max(width * 6, 0.12)
+  const count = Math.max(4, Math.ceil(length / spacing) + 1)
+  const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(width * 1.15, 10, 8), material, count)
+  const dummy = new THREE.Object3D()
+
+  for (let index = 0; index < count; index += 1) {
+    dummy.position.copy(curve.getPoint(count === 1 ? 0 : index / (count - 1)))
+    dummy.updateMatrix()
+    mesh.setMatrixAt(index, dummy.matrix)
+  }
+
+  mesh.instanceMatrix.needsUpdate = true
+  mesh.computeBoundingSphere()
+  return mesh
 }
 
 export function createNodeGeometry(shape: NodeShape): THREE.BufferGeometry {

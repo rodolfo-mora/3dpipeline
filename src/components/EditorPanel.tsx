@@ -1,5 +1,15 @@
 import { Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import {
+  MAX_LABEL_FONT_SIZE,
+  MAX_LINE_WIDTH,
+  MAX_PACKET_SIZE,
+  MIN_LABEL_FONT_SIZE,
+  MIN_LINE_WIDTH,
+  MIN_PACKET_SIZE,
+} from '../lib/constants'
+import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
+import { THEME_PRESETS } from '../lib/theme'
 import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfType, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { SnapHeightControl } from './SnapHeightControl'
@@ -8,16 +18,29 @@ import {
   COLOR_SWATCHES,
   DEFAULT_RESPONSE_COLOR,
   FLOW_DIRECTIONS,
+  LINE_STYLES,
   NODE_SHAPES,
+  PACKET_SHAPES,
   type EdgeConfig,
   type FlowDirection,
+  type LineStyle,
   type NodeConfig,
   type NodeShape,
+  type PacketShape,
   type Vec3,
 } from '../types/pipeline'
 
+const EDITOR_TABS = [
+  { id: 'scene', label: 'Scene' },
+  { id: 'nodes', label: 'Nodes' },
+  { id: 'vectors', label: 'Vectors' },
+  { id: 'labels', label: 'Labels' },
+] as const
+
+type EditorTab = (typeof EDITOR_TABS)[number]['id']
+
 function FieldLabel({ children }: { children: string }) {
-  return <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-500">{children}</label>
+  return <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">{children}</label>
 }
 
 function ColorField({
@@ -28,11 +51,12 @@ function ColorField({
   onChange: (color: string) => void
 }) {
   const selected = value.toLowerCase()
+  const [moreColors, setMoreColors] = useState(false)
 
   return (
     <div className="space-y-2">
       <div>
-        <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-zinc-500">Presets</div>
+        <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--theme-muted)]">Presets</div>
         <div className="flex flex-wrap gap-1.5">
           {COLOR_PALETTE.map((color) => (
             <button
@@ -40,33 +64,42 @@ function ColorField({
               type="button"
               aria-label={`Use preset color ${color}`}
               onClick={() => onChange(color)}
-              className={`h-6 w-6 rounded-full border ${selected === color.toLowerCase() ? 'border-white' : 'border-[#2c2c35]'}`}
+              className={`h-6 w-6 rounded-full border ${selected === color.toLowerCase() ? 'border-white' : 'border-[var(--theme-border)]'}`}
               style={{ background: color }}
             />
           ))}
         </div>
       </div>
-      <div>
-        <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-zinc-500">Palette</div>
-        <div className="grid grid-cols-8 gap-1.5">
-          {COLOR_SWATCHES.map((color) => (
-            <button
-              key={color}
-              type="button"
-              aria-label={`Use palette color ${color}`}
-              onClick={() => onChange(color)}
-              className={`h-6 w-6 rounded-md border ${selected === color.toLowerCase() ? 'border-white' : 'border-[#2c2c35]'}`}
-              style={{ background: color }}
-            />
-          ))}
+      <button
+        type="button"
+        onClick={() => setMoreColors((open) => !open)}
+        className="font-mono text-[10px] text-[var(--theme-accent)]"
+      >
+        {moreColors ? 'Fewer colors' : 'More colors'}
+      </button>
+      {moreColors && (
+        <div>
+          <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--theme-muted)]">Palette</div>
+          <div className="grid grid-cols-8 gap-1.5">
+            {COLOR_SWATCHES.map((color) => (
+              <button
+                key={color}
+                type="button"
+                aria-label={`Use palette color ${color}`}
+                onClick={() => onChange(color)}
+                className={`h-6 w-6 rounded-md border ${selected === color.toLowerCase() ? 'border-white' : 'border-[var(--theme-border)]'}`}
+                style={{ background: color }}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       <div className="flex items-center gap-2">
         <input type="color" value={normalizeHex(value)} onChange={(event) => onChange(event.target.value)} />
         <input
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-[#2c2c35] bg-[#121214] px-2 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-sky-400"
+          className="min-w-0 flex-1 rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
         />
       </div>
     </div>
@@ -82,31 +115,41 @@ function AxisSlider({
   value,
   min,
   max,
+  step = 0.05,
+  numberStep,
+  decimals = 2,
+  ariaLabel,
   onChange,
 }: {
   label: string
   value: number
   min: number
   max: number
+  step?: number
+  numberStep?: number
+  decimals?: number
+  ariaLabel?: string
   onChange: (value: number) => void
 }) {
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-zinc-400">
+      <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-[var(--theme-muted)]">
         <span>{label}</span>
         <input
           type="number"
-          step={0.1}
-          value={Number(value.toFixed(2))}
+          step={numberStep ?? step}
+          aria-label={ariaLabel ? `${ariaLabel} value` : undefined}
+          value={Number(value.toFixed(decimals))}
           onChange={(event) => onChange(Number(event.target.value))}
-          className="w-16 rounded border border-[#2c2c35] bg-[#121214] px-1 py-0.5 text-right text-zinc-200 outline-none"
+          className="w-16 rounded border border-[var(--theme-border)] bg-[var(--theme-surface)] px-1 py-0.5 text-right text-[var(--theme-text)] outline-none"
         />
       </div>
       <input
         type="range"
         min={min}
         max={max}
-        step={0.05}
+        step={step}
+        aria-label={ariaLabel}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
         className="w-full"
@@ -143,6 +186,10 @@ export function EditorPanel() {
   const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
+  const labelFontSize = usePipelineStore((state) => state.labelFontSize)
+  const themeWindow = usePipelineStore((state) => state.themeWindow)
+  const themePanel = usePipelineStore((state) => state.themePanel)
+  const themeAccent = usePipelineStore((state) => state.themeAccent)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
   const addGroupLabel = usePipelineStore((state) => state.addGroupLabel)
   const updateGroupLabel = usePipelineStore((state) => state.updateGroupLabel)
@@ -161,6 +208,10 @@ export function EditorPanel() {
   const setEditMode = usePipelineStore((state) => state.setEditMode)
   const setBackgroundColor = usePipelineStore((state) => state.setBackgroundColor)
   const setLabelColor = usePipelineStore((state) => state.setLabelColor)
+  const setLabelFontSize = usePipelineStore((state) => state.setLabelFontSize)
+  const setThemeWindow = usePipelineStore((state) => state.setThemeWindow)
+  const setThemePanel = usePipelineStore((state) => state.setThemePanel)
+  const setThemeAccent = usePipelineStore((state) => state.setThemeAccent)
   const undo = usePipelineStore((state) => state.undo)
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
@@ -183,19 +234,32 @@ export function EditorPanel() {
     return options
   }, [nodes])
   const currentQuantity = nodesOfType(nodes, nodeType).length
+  const selectedNodeKey = (selectedNodeIds ?? []).join('|')
+  const selectionToken = selectedEdgeId ? `edge:${selectedEdgeId}` : selectedNodeKey ? `nodes:${selectedNodeKey}` : ''
+  const [tab, setTab] = useState<EditorTab>(() => {
+    if (selectedEdgeId) return 'vectors'
+    if (selectedNodeKey) return 'nodes'
+    return 'scene'
+  })
+  const [seenSelection, setSeenSelection] = useState(selectionToken)
+  if (selectionToken !== seenSelection) {
+    setSeenSelection(selectionToken)
+    if (selectedEdgeId) setTab('vectors')
+    else if (selectedNodeKey) setTab('nodes')
+  }
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-[#2c2c35] bg-[#1a1a1f]">
-      <div className="flex items-center justify-between border-b border-[#2c2c35] px-4 py-3">
+    <aside className="flex h-full w-full flex-col border-l border-[var(--theme-border)] bg-[var(--theme-panel)]">
+      <div className="flex items-center justify-between border-b border-[var(--theme-border)] px-4 py-3">
         <div>
-          <div className="text-sm font-semibold text-zinc-100">Editor</div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-500">Live topology</div>
+          <div className="text-xs font-semibold text-[var(--theme-text)]">Editor</div>
+          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Live topology</div>
         </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={undo}
-            className="rounded-md border border-[#2c2c35] p-1.5 text-zinc-300 hover:bg-[#121214]"
+            className="rounded-md border border-[var(--theme-border)] p-1.5 text-[var(--theme-text)] hover:bg-[var(--theme-surface)]"
             title="Undo"
           >
             <Undo2 size={14} />
@@ -203,7 +267,7 @@ export function EditorPanel() {
           <button
             type="button"
             onClick={() => setEditMode(false)}
-            className="rounded-md border border-[#2c2c35] p-1.5 text-zinc-300 hover:bg-[#121214]"
+            className="rounded-md border border-[var(--theme-border)] p-1.5 text-[var(--theme-text)] hover:bg-[var(--theme-surface)]"
             title="Close editor"
           >
             <X size={14} />
@@ -211,18 +275,110 @@ export function EditorPanel() {
         </div>
       </div>
 
+      <div className="grid grid-cols-4 gap-1 border-b border-[var(--theme-border)] px-3 py-2">
+        {EDITOR_TABS.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            onClick={() => setTab(entry.id)}
+            className={`rounded-md px-1 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] ${
+              tab === entry.id ? 'bg-[var(--theme-surface)] text-[var(--theme-accent)]' : 'text-[var(--theme-muted)] hover:text-[var(--theme-text)]'
+            }`}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
-        <section className="space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
-          <FieldLabel>Background</FieldLabel>
-          <ColorField value={backgroundColor} onChange={setBackgroundColor} />
-        </section>
+        {tab === 'scene' && (
+          <>
+            <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+              <FieldLabel>Background</FieldLabel>
+              <ColorField value={backgroundColor} onChange={setBackgroundColor} />
+            </section>
 
-        <section className="space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
-          <FieldLabel>Label color</FieldLabel>
-          <ColorField value={labelColor} onChange={setLabelColor} />
-        </section>
+            <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+              <FieldLabel>Node label color</FieldLabel>
+              <ColorField value={labelColor} onChange={setLabelColor} />
+            </section>
 
-        <section className="space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
+            <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+              <FieldLabel>Theme</FieldLabel>
+              <div className="flex flex-wrap gap-1.5">
+                {THEME_PRESETS.map((preset) => {
+                  const active =
+                    themeWindow.toLowerCase() === preset.theme.window.toLowerCase() &&
+                    themePanel.toLowerCase() === preset.theme.panel.toLowerCase() &&
+                    themeAccent.toLowerCase() === preset.theme.accent.toLowerCase()
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setThemeWindow(preset.theme.window)
+                        setThemePanel(preset.theme.panel)
+                        setThemeAccent(preset.theme.accent)
+                        if (preset.scene) {
+                          setBackgroundColor(preset.scene.background)
+                          setLabelColor(preset.scene.label)
+                        }
+                      }}
+                      className={`rounded-md border px-2 py-1 font-mono text-[10px] ${
+                        active
+                          ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                          : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                      }`}
+                    >
+                      {preset.name}
+                    </button>
+                  )
+                })}
+              </div>
+              <div>
+                <FieldLabel>Window</FieldLabel>
+                <ColorField value={themeWindow} onChange={setThemeWindow} />
+              </div>
+              <div>
+                <FieldLabel>Panels</FieldLabel>
+                <ColorField value={themePanel} onChange={setThemePanel} />
+              </div>
+              <div>
+                <FieldLabel>Accent</FieldLabel>
+                <ColorField value={themeAccent} onChange={setThemeAccent} />
+              </div>
+            </section>
+
+            <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+              <FieldLabel>Node label size</FieldLabel>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={MIN_LABEL_FONT_SIZE}
+                  max={MAX_LABEL_FONT_SIZE}
+                  step={1}
+                  value={labelFontSize}
+                  onChange={(event) => setLabelFontSize(Number(event.target.value))}
+                  className="min-w-0 flex-1"
+                  aria-label="Node label size"
+                />
+                <input
+                  type="number"
+                  min={MIN_LABEL_FONT_SIZE}
+                  max={MAX_LABEL_FONT_SIZE}
+                  step={1}
+                  value={labelFontSize}
+                  onChange={(event) => setLabelFontSize(Number(event.target.value))}
+                  className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                  aria-label="Node label size in pixels"
+                />
+              </div>
+            </section>
+          </>
+        )}
+
+        {tab === 'labels' && (
+        <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
           <FieldLabel>Labels</FieldLabel>
           <form
             className="flex gap-1.5"
@@ -237,17 +393,17 @@ export function EditorPanel() {
               onChange={(event) => setLabelText(event.target.value)}
               placeholder="VictoriaStack"
               maxLength={40}
-              className="min-w-0 flex-1 rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+              className="min-w-0 flex-1 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
             />
             <button
               type="submit"
-              className="rounded-md bg-[#38bdf8] px-2 py-1 font-mono text-[10px] font-semibold text-[#0d0d10]"
+              className="rounded-md bg-[var(--theme-accent)] px-2 py-1 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
             >
               Create
             </button>
           </form>
           {groupLabels.length === 0 ? (
-            <p className="font-mono text-[10px] text-zinc-500">Create a label, then drag it anywhere in the scene.</p>
+            <p className="font-mono text-[10px] text-[var(--theme-muted)]">Create a label, then drag it anywhere in the scene.</p>
           ) : (
             <div className="space-y-1">
               {groupLabels.map((label) => (
@@ -256,11 +412,11 @@ export function EditorPanel() {
                   type="button"
                   onClick={() => setSelectedLabelId(label.id)}
                   className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
-                    selectedLabel?.id === label.id ? 'border-sky-400 bg-[#1a1a1f]' : 'border-[#2c2c35] bg-[#1a1a1f]/40'
+                    selectedLabel?.id === label.id ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)]' : 'border-[var(--theme-border)] bg-[var(--theme-panel)]/40'
                   }`}
                 >
-                  <span className="font-mono text-xs text-zinc-200">{label.text}</span>
-                  <span className="font-mono text-[10px] text-zinc-500">
+                  <span className="font-mono text-[11px] text-[var(--theme-text)]">{label.text}</span>
+                  <span className="font-mono text-[10px] text-[var(--theme-muted)]">
                     {label.nodeIds.length > 0 ? `${label.nodeIds.length} nodes` : 'Free'}
                   </span>
                 </button>
@@ -268,12 +424,12 @@ export function EditorPanel() {
             </div>
           )}
           {selectedLabel && (
-            <div className="space-y-2 rounded-md border border-[#2c2c35] bg-[#1a1a1f] p-2">
+            <div className="space-y-2 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] p-2">
               <div className="flex items-center gap-1.5">
                 <input
                   value={selectedLabel.text}
                   onChange={(event) => updateGroupLabel(selectedLabel.id, { text: event.target.value })}
-                  className="min-w-0 flex-1 rounded-md border border-[#2c2c35] bg-[#121214] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+                  className="min-w-0 flex-1 rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
                 />
                 <button
                   type="button"
@@ -287,10 +443,42 @@ export function EditorPanel() {
                   <Trash2 size={14} />
                 </button>
               </div>
-              <p className="font-mono text-[10px] text-zinc-500">Optional: tag nodes in this group.</p>
+              <div>
+                <FieldLabel>Font color</FieldLabel>
+                <ColorField
+                  value={selectedLabel.color ?? labelColor}
+                  onChange={(color) => updateGroupLabel(selectedLabel.id, { color })}
+                />
+              </div>
+              <div>
+                <FieldLabel>Font size</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={MIN_LABEL_FONT_SIZE}
+                    max={MAX_LABEL_FONT_SIZE}
+                    step={1}
+                    value={selectedLabel.fontSize ?? labelFontSize}
+                    onChange={(event) => updateGroupLabel(selectedLabel.id, { fontSize: Number(event.target.value) })}
+                    className="min-w-0 flex-1"
+                    aria-label="Label font size"
+                  />
+                  <input
+                    type="number"
+                    min={MIN_LABEL_FONT_SIZE}
+                    max={MAX_LABEL_FONT_SIZE}
+                    step={1}
+                    value={selectedLabel.fontSize ?? labelFontSize}
+                    onChange={(event) => updateGroupLabel(selectedLabel.id, { fontSize: Number(event.target.value) })}
+                    className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                    aria-label="Label font size in pixels"
+                  />
+                </div>
+              </div>
+              <p className="font-mono text-[10px] text-[var(--theme-muted)]">Optional: tag nodes in this group.</p>
               <div className="max-h-36 space-y-1 overflow-auto">
                 {nodes.map((node) => (
-                  <label key={node.id} className="flex items-center gap-2 font-mono text-[11px] text-zinc-300">
+                  <label key={node.id} className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
                     <input
                       type="checkbox"
                       checked={selectedLabel.nodeIds.includes(node.id)}
@@ -303,20 +491,23 @@ export function EditorPanel() {
             </div>
           )}
         </section>
+        )}
 
+        {tab === 'nodes' && (
+          <>
         <section>
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="font-mono text-[11px] uppercase tracking-[0.16em] text-zinc-400">Nodes</h2>
+            <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Nodes</h2>
             <button
               type="button"
               onClick={addNode}
-              className="inline-flex items-center gap-1 rounded-md bg-[#38bdf8] px-2 py-1 font-mono text-[10px] font-semibold text-[#0d0d10]"
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--theme-accent)] px-2 py-1 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
             >
               <Plus size={12} /> Add
             </button>
           </div>
           <form
-            className="mb-3 space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3"
+            className="mb-3 space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3"
             onSubmit={(event) => {
               event.preventDefault()
               setNodeTypeQuantity(nodeType, quantity)
@@ -333,7 +524,7 @@ export function EditorPanel() {
                   if (nextCount > 0) setQuantity(nextCount)
                 }}
                 placeholder="VictoriaMetrics"
-                className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+                className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
               />
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -347,8 +538,8 @@ export function EditorPanel() {
                   }}
                   className={`rounded-md border px-2 py-1 font-mono text-[10px] ${
                     typeKey(typeName) === typeKey(nodeType)
-                      ? 'border-sky-400 text-sky-300'
-                      : 'border-[#2c2c35] text-zinc-300'
+                      ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                      : 'border-[var(--theme-border)] text-[var(--theme-text)]'
                   }`}
                 >
                   {typeName}
@@ -364,17 +555,17 @@ export function EditorPanel() {
                   max={MAX_NODE_QUANTITY}
                   value={quantity}
                   onChange={(event) => setQuantity(Number(event.target.value))}
-                  className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
                 />
               </div>
               <button
                 type="submit"
-                className="rounded-md bg-[#38bdf8] px-3 py-1.5 font-mono text-[10px] font-semibold text-[#0d0d10]"
+                className="rounded-md bg-[var(--theme-accent)] px-3 py-1.5 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
               >
                 Create
               </button>
             </div>
-            <p className="font-mono text-[10px] text-zinc-500">
+            <p className="font-mono text-[10px] text-[var(--theme-muted)]">
               {currentQuantity > 0
                 ? `${currentQuantity} ${nodeType.trim() || 'node'} currently in the scene.`
                 : 'Creates this many nodes of the chosen type.'}
@@ -390,14 +581,14 @@ export function EditorPanel() {
                   else selectNode(node.id)
                 }}
                 className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
-                  (selectedNodeIds ?? []).includes(node.id) ? 'border-sky-400 bg-[#121214]' : 'border-[#2c2c35] bg-[#121214]/40'
+                  (selectedNodeIds ?? []).includes(node.id) ? 'border-[var(--theme-accent)] bg-[var(--theme-surface)]' : 'border-[var(--theme-border)] bg-[var(--theme-surface)]/40'
                 }`}
               >
                 <span className="flex items-center gap-2">
                   <span className="h-2.5 w-2.5 rounded-full" style={{ background: node.color }} />
-                  <span className="font-mono text-xs text-zinc-200">{node.label}</span>
+                  <span className="font-mono text-[11px] text-[var(--theme-text)]">{node.label}</span>
                 </span>
-                <span className="font-mono text-[10px] text-zinc-500">{node.shape}</span>
+                <span className="font-mono text-[10px] text-[var(--theme-muted)]">{node.shape}</span>
               </button>
             ))}
           </div>
@@ -405,24 +596,30 @@ export function EditorPanel() {
 
         {(selectedNodeIds?.length ?? 0) > 1 && (
           <div className="space-y-2">
-            <p className="font-mono text-[10px] text-zinc-500">
+            <p className="font-mono text-[10px] text-[var(--theme-muted)]">
               {selectedNodeIds.length} nodes selected. Drag any selected node to move the group.
             </p>
             <SnapHeightControl key={(selectedNodeIds ?? []).join('|')} />
           </div>
         )}
 
-        {selectedNode && (
+        {selectedNode ? (
           <NodeEditor
             node={selectedNode}
             onChange={(patch) => updateNode(selectedNode.id, patch)}
             onRemove={() => removeNode(selectedNode.id)}
           />
+        ) : (
+          <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a node to edit its name, color, and shape.</p>
+        )}
+          </>
         )}
 
+        {tab === 'vectors' && (
+          <>
         <section>
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="font-mono text-[11px] uppercase tracking-[0.16em] text-zinc-400">Vectors</h2>
+            <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Vectors</h2>
           </div>
           <EdgeCreator nodes={nodes} onAdd={addEdge} />
           <div className="mt-2 space-y-1">
@@ -435,26 +632,30 @@ export function EditorPanel() {
                   type="button"
                   onClick={() => selectEdge(edge.id)}
                   className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
-                    selectedEdgeId === edge.id ? 'border-sky-400 bg-[#121214]' : 'border-[#2c2c35] bg-[#121214]/40'
+                    selectedEdgeId === edge.id ? 'border-[var(--theme-accent)] bg-[var(--theme-surface)]' : 'border-[var(--theme-border)] bg-[var(--theme-surface)]/40'
                   }`}
                 >
-                  <span className="truncate font-mono text-[11px] text-zinc-200">
+                  <span className="truncate font-mono text-[10px] text-[var(--theme-text)]">
                     {source} → {target}
                   </span>
-                  <span className="ml-2 shrink-0 font-mono text-[10px] text-zinc-500">{edge.flowDirection}</span>
+                  <span className="ml-2 shrink-0 font-mono text-[10px] text-[var(--theme-muted)]">{edge.flowDirection}</span>
                 </button>
               )
             })}
           </div>
         </section>
 
-        {selectedEdge && (
+        {selectedEdge ? (
           <EdgeEditor
             edge={selectedEdge}
             nodes={nodes}
             onChange={(patch) => updateEdge(selectedEdge.id, patch)}
             onRemove={() => removeEdge(selectedEdge.id)}
           />
+        ) : (
+          <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a vector to edit its color, size, flow, and packets.</p>
+        )}
+          </>
         )}
       </div>
     </aside>
@@ -471,11 +672,11 @@ function NodeEditor({
   onRemove: () => void
 }) {
   return (
-    <section className="space-y-3 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
+    <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="h-3 w-3 rounded-full" style={{ background: node.color }} />
-          <span className="text-sm font-medium text-zinc-100">Edit node</span>
+          <span className="text-xs font-medium text-[var(--theme-text)]">Edit node</span>
         </div>
         <button type="button" onClick={onRemove} className="rounded-md p-1 text-red-400 hover:bg-red-500/10">
           <Trash2 size={14} />
@@ -486,7 +687,7 @@ function NodeEditor({
         <input
           value={node.label}
           onChange={(event) => onChange({ label: event.target.value })}
-          className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-sky-400"
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 text-xs text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
         />
       </div>
       <div>
@@ -494,7 +695,7 @@ function NodeEditor({
         <input
           value={node.subtitle}
           onChange={(event) => onChange({ subtitle: event.target.value })}
-          className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 text-sm text-zinc-100 outline-none focus:border-sky-400"
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 text-xs text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
         />
       </div>
       <div>
@@ -506,7 +707,7 @@ function NodeEditor({
         <select
           value={node.shape}
           onChange={(event) => onChange({ shape: event.target.value as NodeShape })}
-          className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none"
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none"
         >
           {NODE_SHAPES.map((shape) => (
             <option key={shape} value={shape}>
@@ -516,7 +717,7 @@ function NodeEditor({
         </select>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <label className="flex items-center gap-2 font-mono text-[11px] text-zinc-300">
+        <label className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
           <input
             type="checkbox"
             checked={Boolean(node.hasPulseRing)}
@@ -524,7 +725,7 @@ function NodeEditor({
           />
           Pulse ring
         </label>
-        <label className="flex items-center gap-2 font-mono text-[11px] text-zinc-300">
+        <label className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
           <input
             type="checkbox"
             checked={Boolean(node.hasAlertRing)}
@@ -535,9 +736,9 @@ function NodeEditor({
       </div>
       <div>
         <FieldLabel>Position</FieldLabel>
-        <p className="rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-2 font-mono text-[11px] leading-5 text-zinc-400">
+        <p className="rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-2 font-mono text-[10px] leading-5 text-[var(--theme-muted)]">
           Drag this node in the 3D scene to move it freely.
-          <span className="mt-1 block text-zinc-500">
+          <span className="mt-1 block text-[var(--theme-muted)]">
             {node.position.map((value) => value.toFixed(2)).join('  ·  ')}
           </span>
         </p>
@@ -570,7 +771,7 @@ function EdgeCreator({
       <select
         name="source"
         defaultValue={sourceId}
-        className="rounded-md border border-[#2c2c35] bg-[#121214] px-1.5 py-1.5 font-mono text-[10px] text-zinc-200"
+        className="rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface)] px-1.5 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
       >
         {nodes.map((node) => (
           <option key={node.id} value={node.id}>
@@ -581,7 +782,7 @@ function EdgeCreator({
       <select
         name="target"
         defaultValue={targetId}
-        className="rounded-md border border-[#2c2c35] bg-[#121214] px-1.5 py-1.5 font-mono text-[10px] text-zinc-200"
+        className="rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface)] px-1.5 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
       >
         {nodes.map((node) => (
           <option key={node.id} value={node.id}>
@@ -589,7 +790,7 @@ function EdgeCreator({
           </option>
         ))}
       </select>
-      <button type="submit" className="rounded-md bg-[#10b981] px-2 font-mono text-[10px] font-semibold text-[#0d0d10]">
+      <button type="submit" className="rounded-md bg-[#10b981] px-2 font-mono text-[10px] font-semibold text-[#071014]">
         Link
       </button>
     </form>
@@ -608,9 +809,9 @@ function EdgeEditor({
   onRemove: () => void
 }) {
   return (
-    <section className="space-y-3 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
+    <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-zinc-100">Edit vector</span>
+        <span className="text-xs font-medium text-[var(--theme-text)]">Edit vector</span>
         <button type="button" onClick={onRemove} className="rounded-md p-1 text-red-400 hover:bg-red-500/10">
           <Trash2 size={14} />
         </button>
@@ -621,7 +822,7 @@ function EdgeEditor({
           <select
             value={edge.source}
             onChange={(event) => onChange({ source: event.target.value })}
-            className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-[11px] text-zinc-100"
+            className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
           >
             {nodes.map((node) => (
               <option key={node.id} value={node.id}>
@@ -635,7 +836,7 @@ function EdgeEditor({
           <select
             value={edge.target}
             onChange={(event) => onChange({ target: event.target.value })}
-            className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-[11px] text-zinc-100"
+            className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
           >
             {nodes.map((node) => (
               <option key={node.id} value={node.id}>
@@ -650,7 +851,7 @@ function EdgeEditor({
         <select
           value={edge.flowDirection}
           onChange={(event) => onChange({ flowDirection: event.target.value as FlowDirection })}
-          className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100"
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
         >
           {FLOW_DIRECTIONS.map((direction) => (
             <option key={direction} value={direction}>
@@ -673,11 +874,67 @@ function EdgeEditor({
         </div>
       )}
       <div>
+        <FieldLabel>Line width</FieldLabel>
+        <AxisSlider
+          label="Width"
+          ariaLabel="Line width"
+          value={edgeLineWidth(edge)}
+          min={MIN_LINE_WIDTH}
+          max={MAX_LINE_WIDTH}
+          step={0.002}
+          numberStep={0.001}
+          decimals={3}
+          onChange={(lineWidth) => onChange({ lineWidth })}
+        />
+      </div>
+      <div>
+        <FieldLabel>Line style</FieldLabel>
+        <select
+          value={edgeLineStyle(edge)}
+          onChange={(event) => onChange({ lineStyle: event.target.value as LineStyle })}
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
+        >
+          {LINE_STYLES.map((style) => (
+            <option key={style} value={style}>
+              {style}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <FieldLabel>Packet size</FieldLabel>
+        <AxisSlider
+          label="Size"
+          ariaLabel="Packet size"
+          value={edgePacketSize(edge)}
+          min={MIN_PACKET_SIZE}
+          max={MAX_PACKET_SIZE}
+          step={0.005}
+          numberStep={0.001}
+          decimals={3}
+          onChange={(packetSize) => onChange({ packetSize })}
+        />
+      </div>
+      <div>
+        <FieldLabel>Packet shape</FieldLabel>
+        <select
+          value={edgePacketShape(edge)}
+          onChange={(event) => onChange({ packetShape: event.target.value as PacketShape })}
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
+        >
+          {PACKET_SHAPES.map((shape) => (
+            <option key={shape} value={shape}>
+              {shape}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
         <FieldLabel>Signal tag</FieldLabel>
         <input
           value={edge.signalTag}
           onChange={(event) => onChange({ signalTag: event.target.value })}
-          className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
         />
       </div>
       <div>

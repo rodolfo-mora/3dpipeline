@@ -5,10 +5,16 @@ import {
   DEFAULT_BACKGROUND_COLOR,
   DEFAULT_EDITOR_WIDTH,
   DEFAULT_LABEL_COLOR,
+  DEFAULT_LABEL_FONT_SIZE,
+  DEFAULT_LINE_STYLE,
+  DEFAULT_LINE_WIDTH,
+  DEFAULT_PACKET_SHAPE,
+  DEFAULT_PACKET_SIZE,
   DEFAULT_SPIN_SPEED,
   STORAGE_KEY,
   clampCameraView,
   clampEditorWidth,
+  clampLabelFontSize,
   clampLabelPosition,
   clampNodePosition,
   clampSpinSpeed,
@@ -21,6 +27,8 @@ import {
   syncGroupLabelsForNodes,
 } from '../lib/groupLabels'
 import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
+import { DEFAULT_THEME } from '../lib/theme'
+import { normalizeEdge, normalizeEdges } from '../lib/links'
 import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode } from '../lib/validation'
 import type {
   CameraView,
@@ -41,6 +49,10 @@ interface PipelineState {
   groupLabels: GroupLabel[]
   backgroundColor: string
   labelColor: string
+  labelFontSize: number
+  themeWindow: string
+  themePanel: string
+  themeAccent: string
   spinSpeed: number
   cameraView: CameraView | null
   cameraSyncId: number
@@ -72,6 +84,10 @@ interface PipelineState {
   toggleAutoRotate: () => void
   setBackgroundColor: (color: string) => void
   setLabelColor: (color: string) => void
+  setLabelFontSize: (size: number) => void
+  setThemeWindow: (color: string) => void
+  setThemePanel: (color: string) => void
+  setThemeAccent: (color: string) => void
   setSpinSpeed: (speed: number) => void
   setCameraView: (view: CameraView) => void
   setSelectedSignal: (signal: string | null) => void
@@ -79,7 +95,7 @@ interface PipelineState {
   addNode: () => void
   setNodeTypeQuantity: (typeName: string, quantity: number) => void
   addGroupLabel: (text: string) => void
-  updateGroupLabel: (id: string, patch: Partial<Pick<GroupLabel, 'text' | 'nodeIds'>>) => void
+  updateGroupLabel: (id: string, patch: Partial<Pick<GroupLabel, 'text' | 'nodeIds' | 'color' | 'fontSize'>>) => void
   toggleGroupLabelNode: (id: string, nodeId: string) => void
   moveGroupLabel: (id: string, position: Vec3) => void
   removeGroupLabel: (id: string) => void
@@ -131,6 +147,19 @@ function readLabelColor(value: unknown): string | null {
   return isHexColor(value.labelColor) ? value.labelColor : null
 }
 
+function readThemeColor(value: unknown, key: 'themeWindow' | 'themePanel' | 'themeAccent'): string | null {
+  if (typeof value !== 'object' || value === null || !(key in value)) return null
+  const field = (value as Record<string, unknown>)[key]
+  return typeof field === 'string' && isHexColor(field) ? field : null
+}
+
+function readLabelFontSize(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || !('labelFontSize' in value)) return null
+  return typeof value.labelFontSize === 'number' && Number.isFinite(value.labelFontSize)
+    ? clampLabelFontSize(value.labelFontSize)
+    : null
+}
+
 function readEditorWidth(value: unknown): number | null {
   if (typeof value !== 'object' || value === null || !('editorWidth' in value)) return null
   return typeof value.editorWidth === 'number' && Number.isFinite(value.editorWidth)
@@ -176,7 +205,13 @@ function persistedTopology(value: unknown): PipelineSnapshot | null {
   if (!isPipelineSnapshot(topology)) return null
   const groupLabels =
     'groupLabels' in value && Array.isArray(value.groupLabels) ? value.groupLabels.filter(isGroupLabel) : []
-  return { ...topology, groupLabels: pruneGroupLabels(groupLabels, topology.nodes) }
+  const labelColor = readLabelColor(value) ?? DEFAULT_LABEL_COLOR
+  const labelFontSize = readLabelFontSize(value) ?? DEFAULT_LABEL_FONT_SIZE
+  return {
+    ...topology,
+    edges: normalizeEdges(topology.edges),
+    groupLabels: pruneGroupLabels(groupLabels, topology.nodes, { color: labelColor, fontSize: labelFontSize }),
+  }
 }
 
 function snapshotOf(nodes: NodeConfig[], edges: EdgeConfig[], groupLabels: GroupLabel[]): PipelineSnapshot {
@@ -184,6 +219,47 @@ function snapshotOf(nodes: NodeConfig[], edges: EdgeConfig[], groupLabels: Group
     nodes: structuredClone(nodes),
     edges: structuredClone(edges),
     groupLabels: structuredClone(groupLabels),
+  }
+}
+
+function sceneFromSnapshot(
+  snapshot: PipelineSnapshot,
+  current: {
+    backgroundColor: string
+    labelColor: string
+    labelFontSize: number
+    themeWindow: string
+    themePanel: string
+    themeAccent: string
+    spinSpeed: number
+    cameraView: CameraView | null
+    cameraSyncId: number
+    trafficMode: TrafficMode
+    alertActive: boolean
+    autoRotate: boolean
+    selectedSignal: string | null
+    edges: EdgeConfig[]
+  },
+) {
+  const selectedSignal = snapshot.selectedSignal === undefined ? null : snapshot.selectedSignal
+  const signalStillPresent =
+    selectedSignal !== null && snapshot.edges.some((edge) => edge.signalTag === selectedSignal)
+  const cameraView = snapshot.cameraView ? clampCameraView(snapshot.cameraView) : current.cameraView
+  return {
+    backgroundColor: snapshot.backgroundColor ?? current.backgroundColor,
+    labelColor: snapshot.labelColor ?? current.labelColor,
+    labelFontSize:
+      snapshot.labelFontSize === undefined ? current.labelFontSize : clampLabelFontSize(snapshot.labelFontSize),
+    themeWindow: snapshot.themeWindow ?? current.themeWindow,
+    themePanel: snapshot.themePanel ?? current.themePanel,
+    themeAccent: snapshot.themeAccent ?? current.themeAccent,
+    spinSpeed: snapshot.spinSpeed === undefined ? current.spinSpeed : clampSpinSpeed(snapshot.spinSpeed),
+    cameraView,
+    cameraSyncId: snapshot.cameraView ? current.cameraSyncId + 1 : current.cameraSyncId,
+    trafficMode: snapshot.trafficMode ?? current.trafficMode,
+    alertActive: snapshot.alertActive ?? current.alertActive,
+    autoRotate: snapshot.autoRotate ?? current.autoRotate,
+    selectedSignal: signalStillPresent ? selectedSignal : null,
   }
 }
 
@@ -218,6 +294,10 @@ function defaultEdge(source: string, target: string, color: string): EdgeConfig 
     packetSpeed: 0.35,
     signalTag: 'telemetry',
     flowDirection: 'forward',
+    lineWidth: DEFAULT_LINE_WIDTH,
+    lineStyle: DEFAULT_LINE_STYLE,
+    packetSize: DEFAULT_PACKET_SIZE,
+    packetShape: DEFAULT_PACKET_SHAPE,
   }
 }
 
@@ -239,6 +319,10 @@ export const usePipelineStore = create<PipelineState>()(
         groupLabels: [],
         backgroundColor: DEFAULT_BACKGROUND_COLOR,
         labelColor: DEFAULT_LABEL_COLOR,
+        labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+        themeWindow: DEFAULT_THEME.window,
+        themePanel: DEFAULT_THEME.panel,
+        themeAccent: DEFAULT_THEME.accent,
         spinSpeed: DEFAULT_SPIN_SPEED,
         cameraView: null,
         cameraSyncId: 0,
@@ -292,6 +376,10 @@ export const usePipelineStore = create<PipelineState>()(
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
         setLabelColor: (color) => set({ labelColor: color }),
+        setLabelFontSize: (size) => set({ labelFontSize: clampLabelFontSize(size) }),
+        setThemeWindow: (color) => set({ themeWindow: color }),
+        setThemePanel: (color) => set({ themePanel: color }),
+        setThemeAccent: (color) => set({ themeAccent: color }),
         setSpinSpeed: (speed) => set({ spinSpeed: clampSpinSpeed(speed) }),
         setCameraView: (view) => set({ cameraView: clampCameraView(view) }),
         setSelectedSignal: (signal) => set({ selectedSignal: signal }),
@@ -344,6 +432,8 @@ export const usePipelineStore = create<PipelineState>()(
             text: cleaned,
             nodeIds: [],
             position: clampLabelPosition(defaultGroupLabelPosition(get().groupLabels.length)),
+            color: get().labelColor,
+            fontSize: clampLabelFontSize(get().labelFontSize),
           }
           set({
             groupLabels: [...get().groupLabels, label],
@@ -361,6 +451,8 @@ export const usePipelineStore = create<PipelineState>()(
                     ...label,
                     text: patch.text === undefined ? label.text : cleanLabelText(patch.text) || label.text,
                     nodeIds: patch.nodeIds ?? label.nodeIds,
+                    color: patch.color ?? label.color,
+                    fontSize: patch.fontSize === undefined ? label.fontSize : clampLabelFontSize(patch.fontSize),
                   }
                 : label,
             ),
@@ -512,7 +604,7 @@ export const usePipelineStore = create<PipelineState>()(
 
         updateEdge: (id, patch) => {
           set({
-            edges: get().edges.map((edge) => (edge.id === id ? { ...edge, ...patch, id } : edge)),
+            edges: get().edges.map((edge) => (edge.id === id ? normalizeEdge({ ...edge, ...patch, id }) : edge)),
             presetId: 'custom',
           })
         },
@@ -553,6 +645,10 @@ export const usePipelineStore = create<PipelineState>()(
             groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
+            labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+            themeWindow: DEFAULT_THEME.window,
+            themePanel: DEFAULT_THEME.panel,
+            themeAccent: DEFAULT_THEME.accent,
             spinSpeed: DEFAULT_SPIN_SPEED,
             cameraView: null,
             cameraSyncId: get().cameraSyncId + 1,
@@ -581,6 +677,10 @@ export const usePipelineStore = create<PipelineState>()(
             groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
+            labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+            themeWindow: DEFAULT_THEME.window,
+            themePanel: DEFAULT_THEME.panel,
+            themeAccent: DEFAULT_THEME.accent,
             spinSpeed: DEFAULT_SPIN_SPEED,
             cameraView: null,
             cameraSyncId: get().cameraSyncId + 1,
@@ -599,20 +699,21 @@ export const usePipelineStore = create<PipelineState>()(
         importSnapshot: (snapshot) => {
           pushHistory()
           set({
+            ...sceneFromSnapshot(snapshot, get()),
             nodes: structuredClone(snapshot.nodes).map((node) => ({
               ...node,
               position: clampNodePosition(node.position),
             })),
-            edges: structuredClone(snapshot.edges),
-            groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes),
-            backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
-            labelColor: snapshot.labelColor ?? get().labelColor,
+            edges: normalizeEdges(structuredClone(snapshot.edges)),
+            groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes, {
+              color: snapshot.labelColor ?? get().labelColor,
+              fontSize: snapshot.labelFontSize ?? get().labelFontSize,
+            }),
             presetId: 'custom',
             savedPipelineId: null,
             savedPipelineName: null,
             ...nodeSelection([]),
             selectedEdgeId: null,
-            selectedSignal: null,
             toast: 'Imported topology JSON.',
           })
         },
@@ -620,31 +721,45 @@ export const usePipelineStore = create<PipelineState>()(
         loadSavedPipeline: (id, name, snapshot) => {
           pushHistory()
           set({
+            ...sceneFromSnapshot(snapshot, get()),
             nodes: structuredClone(snapshot.nodes).map((node) => ({
               ...node,
               position: clampNodePosition(node.position),
             })),
-            edges: structuredClone(snapshot.edges),
-            groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes),
-            backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
-            labelColor: snapshot.labelColor ?? get().labelColor,
+            edges: normalizeEdges(structuredClone(snapshot.edges)),
+            groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes, {
+              color: snapshot.labelColor ?? get().labelColor,
+              fontSize: snapshot.labelFontSize ?? get().labelFontSize,
+            }),
             presetId: 'custom',
             savedPipelineId: id,
             savedPipelineName: name,
             ...nodeSelection([]),
             selectedEdgeId: null,
-            selectedSignal: null,
             toast: `Loaded ${name}.`,
           })
         },
 
         setSavedPipeline: (id, name) => set({ savedPipelineId: id, savedPipelineName: name }),
 
-        exportSnapshot: () => ({
-          ...snapshotOf(get().nodes, get().edges, get().groupLabels),
-          backgroundColor: get().backgroundColor,
-          labelColor: get().labelColor,
-        }),
+        exportSnapshot: () => {
+          const state = get()
+          return {
+            ...snapshotOf(state.nodes, state.edges, state.groupLabels),
+            backgroundColor: state.backgroundColor,
+            labelColor: state.labelColor,
+            labelFontSize: clampLabelFontSize(state.labelFontSize),
+            themeWindow: state.themeWindow,
+            themePanel: state.themePanel,
+            themeAccent: state.themeAccent,
+            spinSpeed: clampSpinSpeed(state.spinSpeed),
+            cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
+            trafficMode: state.trafficMode,
+            alertActive: state.alertActive,
+            autoRotate: state.autoRotate,
+            selectedSignal: state.selectedSignal,
+          }
+        },
       }
     },
     {
@@ -658,6 +773,10 @@ export const usePipelineStore = create<PipelineState>()(
         savedPipelineName: state.savedPipelineName,
         backgroundColor: isHexColor(state.backgroundColor) ? state.backgroundColor : DEFAULT_BACKGROUND_COLOR,
         labelColor: isHexColor(state.labelColor) ? state.labelColor : DEFAULT_LABEL_COLOR,
+        labelFontSize: clampLabelFontSize(state.labelFontSize),
+        themeWindow: isHexColor(state.themeWindow) ? state.themeWindow : DEFAULT_THEME.window,
+        themePanel: isHexColor(state.themePanel) ? state.themePanel : DEFAULT_THEME.panel,
+        themeAccent: isHexColor(state.themeAccent) ? state.themeAccent : DEFAULT_THEME.accent,
         spinSpeed: clampSpinSpeed(state.spinSpeed),
         cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
         editMode: state.editMode,
@@ -675,6 +794,10 @@ export const usePipelineStore = create<PipelineState>()(
         const savedPipelineName = readOptionalString(persisted, 'savedPipelineName')
         const backgroundColor = readBackgroundColor(persisted) ?? current.backgroundColor
         const labelColor = readLabelColor(persisted) ?? current.labelColor
+        const labelFontSize = readLabelFontSize(persisted) ?? current.labelFontSize
+        const themeWindow = readThemeColor(persisted, 'themeWindow') ?? current.themeWindow
+        const themePanel = readThemeColor(persisted, 'themePanel') ?? current.themePanel
+        const themeAccent = readThemeColor(persisted, 'themeAccent') ?? current.themeAccent
         const spinSpeed = readSpinSpeed(persisted) ?? current.spinSpeed
         const cameraView = readCameraView(persisted)
         const editMode = readBoolean(persisted, 'editMode') ?? current.editMode
@@ -691,13 +814,17 @@ export const usePipelineStore = create<PipelineState>()(
             ...node,
             position: clampNodePosition(node.position),
           })),
-          edges: topology.edges,
+          edges: normalizeEdges(topology.edges),
           groupLabels: topology.groupLabels ?? [],
           presetId,
           savedPipelineId: savedPipelineId === undefined ? current.savedPipelineId : savedPipelineId,
           savedPipelineName: savedPipelineName === undefined ? current.savedPipelineName : savedPipelineName,
           backgroundColor,
           labelColor,
+          labelFontSize,
+          themeWindow,
+          themePanel,
+          themeAccent,
           spinSpeed,
           cameraView,
           editMode,

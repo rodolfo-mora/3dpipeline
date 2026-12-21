@@ -3,6 +3,8 @@ import * as THREE from 'three'
 import {
   DEFAULT_BACKGROUND_COLOR,
   DEFAULT_LABEL_COLOR,
+  DEFAULT_LABEL_FONT_SIZE,
+  clampLabelFontSize,
   FOG_DENSITY,
   GRID_Y,
   DEFAULT_SPIN_SPEED,
@@ -11,6 +13,7 @@ import {
   LABEL_Y_OFFSET,
   MAX_CAMERA_PHI,
   MIN_CAMERA_PHI,
+  MIN_LABEL_FONT_SIZE,
   MAX_CAMERA_RADIUS,
   MIN_CAMERA_RADIUS,
   clampCameraView,
@@ -20,17 +23,20 @@ import {
   RECORD_DURATION_MS,
   RECORD_FILENAME,
 } from '../lib/constants'
+import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import {
   clearGroup,
   createContactShadowTexture,
+  createDottedLink,
   createNodeGeometry,
+  createPacketGeometry,
   createSceneEnvironment,
   floorSurfaceColor,
   hexColor,
 } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
-import { DEFAULT_RESPONSE_COLOR, type EdgeConfig, type Vec3 } from '../types/pipeline'
+import { DEFAULT_RESPONSE_COLOR, type EdgeConfig, type PacketShape, type Vec3 } from '../types/pipeline'
 
 function sceneBackgroundColor(value: string): string {
   return isHexColor(value) ? value : DEFAULT_BACKGROUND_COLOR
@@ -48,6 +54,7 @@ interface PacketRuntime {
   reverse: boolean
   edgeId: string
   signalTag: string
+  shape: PacketShape
 }
 
 interface NodeRuntime {
@@ -152,6 +159,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
+  const labelFontSize = usePipelineStore((state) => state.labelFontSize)
+  const resolvedLabelSize = clampLabelFontSize(
+    Number.isFinite(labelFontSize) ? labelFontSize : DEFAULT_LABEL_FONT_SIZE,
+  )
+  const subtitleFontSize = Math.max(MIN_LABEL_FONT_SIZE - 1, resolvedLabelSize - 1)
   const cameraSyncId = usePipelineStore((state) => state.cameraSyncId)
   const selectNode = usePipelineStore((state) => state.selectNode)
   const selectNodes = usePipelineStore((state) => state.selectNodes)
@@ -331,7 +343,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     scene.add(hemisphere, key, fill, rim, point)
 
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(80, 80),
+      new THREE.PlaneGeometry(120, 120),
       new THREE.MeshStandardMaterial({
         color: floorSurfaceColor(initialBackground),
         roughness: 0.84,
@@ -343,7 +355,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     floor.receiveShadow = true
     scene.add(floor)
 
-    const grid = new THREE.GridHelper(72, 72, 0x3d5c60, 0x2a4548)
+    const grid = new THREE.GridHelper(120, 120, 0x3d5c60, 0x2a4548)
     grid.position.y = GRID_Y
     const gridMaterial = grid.material
     if (Array.isArray(gridMaterial)) {
@@ -577,7 +589,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         const mid = start.clone().add(end).multiplyScalar(0.5)
         mid.add(new THREE.Vector3(...edge.curveOffset))
         const curve = new THREE.QuadraticBezierCurve3(start, mid, end)
-        const tube = new THREE.TubeGeometry(curve, 96, 0.02, 12, false)
+        const lineWidth = edgeLineWidth(edge)
         const edgeColor = hexColor(edge.color)
         const material = new THREE.MeshStandardMaterial({
           color: edgeColor,
@@ -588,7 +600,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           transparent: true,
           opacity: 0.78,
         })
-        const mesh = new THREE.Mesh(tube, material)
+        const mesh =
+          edgeLineStyle(edge) === 'dotted'
+            ? createDottedLink(curve, lineWidth, material)
+            : new THREE.Mesh(new THREE.TubeGeometry(curve, 96, lineWidth, 12, false), material)
         mesh.userData.edgeId = edge.id
         edgesGroup.add(mesh)
         edgeRuntimes.push({
@@ -600,10 +615,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           baseOpacity: 0.78,
         })
 
+        const packetSize = edgePacketSize(edge)
+        const packetShape = edgePacketShape(edge)
         const addPacket = (color: string, reverse: boolean, offset: number) => {
           const packetColor = hexColor(color)
           const packet = new THREE.Mesh(
-            new THREE.SphereGeometry(0.055, 18, 18),
+            createPacketGeometry(packetShape, packetSize),
             new THREE.MeshStandardMaterial({
               color: packetColor,
               emissive: packetColor.clone(),
@@ -621,6 +638,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             reverse,
             edgeId: edge.id,
             signalTag: edge.signalTag,
+            shape: packetShape,
           })
         }
 
@@ -815,6 +833,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (packet.t > 1) packet.t -= 1
         if (packet.t < 0) packet.t += 1
         packet.mesh.position.copy(packet.curve.getPoint(packet.t))
+        if (packet.shape !== 'sphere') {
+          const tangent = packet.curve.getTangent(packet.t)
+          if (packet.reverse) tangent.negate()
+          if (tangent.lengthSq() > 0) {
+            packet.mesh.quaternion.setFromUnitVectors(PACKET_AXIS, tangent.normalize())
+          }
+        }
       }
 
       updateLabels()
@@ -1308,18 +1333,20 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
               }}
             >
               <div
-                className="whitespace-nowrap font-mono text-[11px] font-medium tracking-wide"
+                className="whitespace-nowrap font-mono font-medium tracking-wide"
                 style={{
                   color: isHexColor(labelColor) ? labelColor : DEFAULT_LABEL_COLOR,
+                  fontSize: resolvedLabelSize,
                   opacity: dimmed ? 0.35 : 1,
                 }}
               >
                 {node.label}
               </div>
               <div
-                className="hidden whitespace-nowrap font-mono text-[9px] sm:block"
+                className="hidden whitespace-nowrap font-mono sm:block"
                 style={{
                   color: isHexColor(labelColor) ? labelColor : DEFAULT_LABEL_COLOR,
+                  fontSize: subtitleFontSize,
                   opacity: dimmed ? 0.28 : 0.72,
                 }}
               >
@@ -1336,8 +1363,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             style={{ opacity: 0 }}
           >
             <div
-              className="whitespace-nowrap font-mono text-[10px] font-semibold uppercase tracking-[0.14em]"
-              style={{ color: isHexColor(labelColor) ? labelColor : DEFAULT_LABEL_COLOR }}
+              className="whitespace-nowrap font-mono font-semibold uppercase tracking-[0.14em]"
+              style={{
+                color: group.color && isHexColor(group.color) ? group.color : DEFAULT_LABEL_COLOR,
+                fontSize: clampLabelFontSize(group.fontSize ?? DEFAULT_LABEL_FONT_SIZE),
+              }}
             >
               {group.text}
             </div>
@@ -1347,6 +1377,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     </div>
   )
 })
+
+const PACKET_AXIS = new THREE.Vector3(0, 1, 0)
 
 function spawnPackets(
   edge: EdgeConfig,
