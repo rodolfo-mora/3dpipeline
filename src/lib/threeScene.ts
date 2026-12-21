@@ -552,6 +552,50 @@ export function createDottedLink(
   return mesh
 }
 
+export function applyNodeShader(material: THREE.MeshPhysicalMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = { value: 0 }
+    material.userData.nodeShaderUniforms = shader.uniforms
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vNodeWorldPos;
+varying vec3 vNodeWorldNormal;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vNodeWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vNodeWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uTime;
+varying vec3 vNodeWorldPos;
+varying vec3 vNodeWorldNormal;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `float nodeFresnel = pow(1.0 - max(dot(normalize(vNodeWorldNormal), normalize(cameraPosition - vNodeWorldPos)), 0.0), 2.2);
+float nodeScan = 0.5 + 0.5 * sin(vNodeWorldPos.y * 26.0 - uTime * 2.4);
+float nodePulse = 0.5 + 0.5 * sin(uTime * 1.7);
+gl_FragColor.rgb += nodeFresnel * 0.46;
+gl_FragColor.rgb *= 0.86 + nodeScan * 0.14;
+gl_FragColor.rgb += nodePulse * 0.055;
+#include <dithering_fragment>`,
+      )
+  }
+  material.customProgramCacheKey = () => 'node-rim-scan-pulse'
+}
+
+export function setNodeShaderTime(material: THREE.Material, time: number): void {
+  const uniforms = material.userData.nodeShaderUniforms as { uTime?: { value: number } } | undefined
+  if (uniforms?.uTime) uniforms.uTime.value = time
+}
+
 export function createNodeGeometry(shape: NodeShape): THREE.BufferGeometry {
   switch (shape) {
     case 'box':

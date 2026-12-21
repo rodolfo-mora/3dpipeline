@@ -26,6 +26,7 @@ import {
 } from '../lib/constants'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import {
+  applyNodeShader,
   clearGroup,
   createContactShadowTexture,
   createDottedLink,
@@ -34,6 +35,7 @@ import {
   createSceneEnvironment,
   derivedFloorHex,
   hexColor,
+  setNodeShaderTime,
 } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -508,6 +510,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           emissive: nodeColor.clone(),
           emissiveIntensity: 0.06,
         })
+        applyNodeShader(bodyMaterial)
         const body = new THREE.Mesh(geometry, bodyMaterial)
         body.userData.nodeId = node.id
         body.castShadow = true
@@ -785,6 +788,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           bodyMaterial.transparent = dimmed
           bodyMaterial.opacity = dimmed ? 0.28 : 1
           runtime.body.castShadow = !dimmed
+          setNodeShaderTime(bodyMaterial, elapsed)
         }
         const shadowMaterial = runtime.contactShadow.material
         if (shadowMaterial instanceof THREE.MeshBasicMaterial) {
