@@ -42,6 +42,7 @@ interface PipelineState {
   savedPipelineId: string | null
   savedPipelineName: string | null
   selectedNodeId: string | null
+  selectedNodeIds: string[]
   selectedEdgeId: string | null
   editMode: boolean
   editorWidth: number
@@ -52,6 +53,8 @@ interface PipelineState {
   history: PipelineSnapshot[]
   toast: string | null
   selectNode: (id: string | null) => void
+  selectNodes: (ids: string[]) => void
+  toggleNodeSelection: (id: string) => void
   selectEdge: (id: string | null) => void
   setEditMode: (open: boolean) => void
   toggleEditMode: () => void
@@ -75,6 +78,7 @@ interface PipelineState {
   removeGroupLabel: (id: string) => void
   checkpointHistory: () => void
   moveNode: (id: string, position: Vec3) => void
+  moveNodes: (updates: { id: string; position: Vec3 }[]) => void
   updateNode: (id: string, patch: Partial<NodeConfig>) => void
   removeNode: (id: string) => void
   addEdge: (source: string, target: string) => void
@@ -87,6 +91,14 @@ interface PipelineState {
   loadSavedPipeline: (id: string, name: string, snapshot: PipelineSnapshot) => void
   setSavedPipeline: (id: string | null, name: string | null) => void
   exportSnapshot: () => PipelineSnapshot
+}
+
+function nodeSelection(ids: string[]): { selectedNodeIds: string[]; selectedNodeId: string | null } {
+  const selectedNodeIds = [...new Set(ids)]
+  return {
+    selectedNodeIds,
+    selectedNodeId: selectedNodeIds[selectedNodeIds.length - 1] ?? null,
+  }
 }
 
 function readPresetId(value: unknown): string | null {
@@ -226,6 +238,7 @@ export const usePipelineStore = create<PipelineState>()(
         savedPipelineId: null,
         savedPipelineName: null,
         selectedNodeId: null,
+        selectedNodeIds: [],
         selectedEdgeId: null,
         editMode: false,
         editorWidth: DEFAULT_EDITOR_WIDTH,
@@ -238,13 +251,27 @@ export const usePipelineStore = create<PipelineState>()(
 
         selectNode: (id) =>
           set({
-            selectedNodeId: id,
+            ...nodeSelection(id ? [id] : []),
             selectedEdgeId: id ? null : get().selectedEdgeId,
           }),
+        selectNodes: (ids) =>
+          set({
+            ...nodeSelection(ids),
+            selectedEdgeId: null,
+            editMode: ids.length > 0 ? true : get().editMode,
+          }),
+        toggleNodeSelection: (id) => {
+          const current = get().selectedNodeIds ?? []
+          const next = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]
+          set({
+            ...nodeSelection(next),
+            selectedEdgeId: null,
+          })
+        },
         selectEdge: (id) =>
           set({
             selectedEdgeId: id,
-            selectedNodeId: id ? null : get().selectedNodeId,
+            ...nodeSelection(id ? [] : get().selectedNodeIds),
           }),
         setEditMode: (open) => set({ editMode: open }),
         toggleEditMode: () => set({ editMode: !get().editMode }),
@@ -268,7 +295,7 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             nodes: [...get().nodes, node],
             groupLabels: pruneGroupLabels(get().groupLabels, [...get().nodes, node]),
-            selectedNodeId: node.id,
+            ...nodeSelection([node.id]),
             selectedEdgeId: null,
             editMode: true,
             presetId: 'custom',
@@ -282,14 +309,14 @@ export const usePipelineStore = create<PipelineState>()(
             return
           }
           pushHistory()
-          const selectedStillPresent = result.nodes.some((node) => node.id === get().selectedNodeId)
+          const remainingIds = new Set(result.nodes.map((node) => node.id))
+          const keptSelection = get().selectedNodeIds.filter((id) => remainingIds.has(id))
+          const fallbackId = result.nodes.find((node) => node.nodeType === result.typeName)?.id
           set({
             nodes: result.nodes,
             edges: result.edges,
             groupLabels: syncGroupLabelsForNodes(get().groupLabels, get().nodes, result.nodes),
-            selectedNodeId: selectedStillPresent
-              ? get().selectedNodeId
-              : (result.nodes.find((node) => node.nodeType === result.typeName)?.id ?? null),
+            ...nodeSelection(keptSelection.length > 0 ? keptSelection : fallbackId ? [fallbackId] : []),
             selectedEdgeId: null,
             editMode: true,
             presetId: 'custom',
@@ -356,10 +383,16 @@ export const usePipelineStore = create<PipelineState>()(
         },
 
         moveNode: (id, position) => {
+          get().moveNodes([{ id, position }])
+        },
+
+        moveNodes: (updates) => {
+          const positions = new Map(updates.map((update) => [update.id, clampNodePosition(update.position)]))
           set({
-            nodes: get().nodes.map((node) =>
-              node.id === id ? { ...node, position: clampNodePosition(position) } : node,
-            ),
+            nodes: get().nodes.map((node) => {
+              const position = positions.get(node.id)
+              return position ? { ...node, position } : node
+            }),
             presetId: 'custom',
           })
         },
@@ -400,7 +433,7 @@ export const usePipelineStore = create<PipelineState>()(
               get().groupLabels,
               get().nodes.filter((node) => node.id !== id),
             ),
-            selectedNodeId: get().selectedNodeId === id ? null : get().selectedNodeId,
+            ...nodeSelection(get().selectedNodeIds.filter((entry) => entry !== id)),
             presetId: 'custom',
           })
         },
@@ -425,7 +458,7 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             edges: [...get().edges, edge],
             selectedEdgeId: edge.id,
-            selectedNodeId: null,
+            ...nodeSelection([]),
             editMode: true,
             presetId: 'custom',
           })
@@ -459,7 +492,7 @@ export const usePipelineStore = create<PipelineState>()(
             edges: structuredClone(previous.edges),
             groupLabels: structuredClone(previous.groupLabels ?? []),
             history: history.slice(0, -1),
-            selectedNodeId: null,
+            ...nodeSelection([]),
             selectedEdgeId: null,
             presetId: 'custom',
           })
@@ -480,7 +513,7 @@ export const usePipelineStore = create<PipelineState>()(
             presetId: OBSERVABILITY_PRESET.id,
             savedPipelineId: null,
             savedPipelineName: null,
-            selectedNodeId: null,
+            ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
             alertActive: false,
@@ -508,7 +541,7 @@ export const usePipelineStore = create<PipelineState>()(
             presetId: preset.id,
             savedPipelineId: null,
             savedPipelineName: null,
-            selectedNodeId: null,
+            ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
             autoRotate: true,
@@ -531,7 +564,7 @@ export const usePipelineStore = create<PipelineState>()(
             presetId: 'custom',
             savedPipelineId: null,
             savedPipelineName: null,
-            selectedNodeId: null,
+            ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
             toast: 'Imported topology JSON.',
@@ -552,7 +585,7 @@ export const usePipelineStore = create<PipelineState>()(
             presetId: 'custom',
             savedPipelineId: id,
             savedPipelineName: name,
-            selectedNodeId: null,
+            ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
             toast: `Loaded ${name}.`,

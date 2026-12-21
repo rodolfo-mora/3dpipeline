@@ -138,6 +138,7 @@ export function EditorPanel() {
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
+  const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
   const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
@@ -154,6 +155,7 @@ export function EditorPanel() {
   const updateEdge = usePipelineStore((state) => state.updateEdge)
   const removeEdge = usePipelineStore((state) => state.removeEdge)
   const selectNode = usePipelineStore((state) => state.selectNode)
+  const toggleNodeSelection = usePipelineStore((state) => state.toggleNodeSelection)
   const selectEdge = usePipelineStore((state) => state.selectEdge)
   const setEditMode = usePipelineStore((state) => state.setEditMode)
   const setBackgroundColor = usePipelineStore((state) => state.setBackgroundColor)
@@ -379,9 +381,12 @@ export function EditorPanel() {
               <button
                 key={node.id}
                 type="button"
-                onClick={() => selectNode(node.id)}
+                onClick={(event) => {
+                  if (event.shiftKey || event.metaKey || event.ctrlKey) toggleNodeSelection(node.id)
+                  else selectNode(node.id)
+                }}
                 className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
-                  selectedNodeId === node.id ? 'border-sky-400 bg-[#121214]' : 'border-[#2c2c35] bg-[#121214]/40'
+                  (selectedNodeIds ?? []).includes(node.id) ? 'border-sky-400 bg-[#121214]' : 'border-[#2c2c35] bg-[#121214]/40'
                 }`}
               >
                 <span className="flex items-center gap-2">
@@ -393,6 +398,12 @@ export function EditorPanel() {
             ))}
           </div>
         </section>
+
+        {(selectedNodeIds?.length ?? 0) > 1 && (
+          <p className="font-mono text-[10px] text-zinc-500">
+            {selectedNodeIds.length} nodes selected. Drag any selected node to move the group.
+          </p>
+        )}
 
         {selectedNode && (
           <NodeEditor

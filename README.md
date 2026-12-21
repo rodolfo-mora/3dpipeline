@@ -30,7 +30,8 @@ The image builds the Vite app and serves it with the SQLite API. Saved pipelines
 
 ## Using the app
 
-- **Orbit** the 3D scene by dragging empty space. Scroll or pinch to zoom. Click a node to inspect it and open the editor.
+- **Orbit** the 3D scene by Alt-dragging or right-dragging empty space. Scroll or pinch to zoom. Click a node to inspect it and open the editor.
+- **Multi-select** by dragging a box over empty space, or with Shift-click / Command-click in the scene or editor list. Drag any selected node to move the whole group.
 - **Move nodes** by clicking and dragging them in the 3D scene.
 - **Stop spin** pauses camera auto-rotation and node idle rotation. **Start spin** resumes them. The **Spin** slider sets how fast that rotation runs.
 - **Edit Mode** adds, removes, and restyles nodes and vectors: labels, colors, shapes, curve offsets, packet speed, signal tags, and flow direction (`forward`, `backward`, `bidirectional`). Updating a node color also recolors the vectors connected to that node. Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. The same panel also sets the scene background color and label text color. Drag the left edge of the editor to resize it.

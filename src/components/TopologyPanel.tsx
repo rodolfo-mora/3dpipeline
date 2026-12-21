@@ -107,7 +107,7 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
     <div
       role="dialog"
       aria-label="Saved topologies"
-      className="absolute right-0 top-[calc(100%+6px)] z-40 w-[min(92vw,340px)] rounded-[8px] border border-[#3a5558] bg-[#0d181a] p-3 shadow-2xl"
+      className="absolute right-0 top-[calc(100%+6px)] z-50 w-[min(92vw,340px)] rounded-[8px] border border-[#3a5558] bg-[#0d181a] p-3 shadow-2xl"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8aa0a6]">Topologies</div>

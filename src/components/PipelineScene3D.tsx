@@ -23,7 +23,7 @@ import { groupLabelPosition } from '../lib/groupLabels'
 import { clearGroup, createNodeGeometry, hexColor } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
-import { DEFAULT_RESPONSE_COLOR, type EdgeConfig } from '../types/pipeline'
+import { DEFAULT_RESPONSE_COLOR, type EdgeConfig, type Vec3 } from '../types/pipeline'
 
 function sceneBackgroundColor(value: string): string {
   return isHexColor(value) ? value : DEFAULT_BACKGROUND_COLOR
@@ -73,12 +73,24 @@ interface OrbitState {
   pinchDistance: number | null
 }
 
+interface MarqueeState {
+  startX: number
+  startY: number
+  currentX: number
+  currentY: number
+  additive: boolean
+  moved: boolean
+}
+
 interface NodeDragState {
-  id: string
+  ids: string[]
+  anchorId: string
+  origins: Record<string, Vec3>
   plane: THREE.Plane
   offset: THREE.Vector3
   moved: boolean
   historyRecorded: boolean
+  additive: boolean
 }
 
 function pickRecorderMime(): string | undefined {
@@ -111,11 +123,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
+  const marqueeRef = useRef<HTMLDivElement>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
-  const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
+  const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
   const selectedSignal = usePipelineStore((state) => state.selectedSignal)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
@@ -125,15 +138,17 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const labelColor = usePipelineStore((state) => state.labelColor)
   const cameraSyncId = usePipelineStore((state) => state.cameraSyncId)
   const selectNode = usePipelineStore((state) => state.selectNode)
+  const selectNodes = usePipelineStore((state) => state.selectNodes)
+  const toggleNodeSelection = usePipelineStore((state) => state.toggleNodeSelection)
   const setEditMode = usePipelineStore((state) => state.setEditMode)
-  const moveNode = usePipelineStore((state) => state.moveNode)
+  const moveNodes = usePipelineStore((state) => state.moveNodes)
   const checkpointHistory = usePipelineStore((state) => state.checkpointHistory)
   const setCameraView = usePipelineStore((state) => state.setCameraView)
 
   const nodesRef = useRef(nodes)
   const edgesRef = useRef(edges)
   const groupLabelsRef = useRef(groupLabels)
-  const selectedNodeIdRef = useRef(selectedNodeId)
+  const selectedNodeIdsRef = useRef(selectedNodeIds ?? [])
   const selectedSignalRef = useRef(selectedSignal)
   const trafficModeRef = useRef(trafficMode)
   const alertActiveRef = useRef(alertActive)
@@ -141,8 +156,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const spinSpeedRef = useRef(spinSpeed)
   const backgroundColorRef = useRef(backgroundColor)
   const selectNodeRef = useRef(selectNode)
+  const selectNodesRef = useRef(selectNodes)
+  const toggleNodeSelectionRef = useRef(toggleNodeSelection)
   const setEditModeRef = useRef(setEditMode)
-  const moveNodeRef = useRef(moveNode)
+  const moveNodesRef = useRef(moveNodes)
   const checkpointHistoryRef = useRef(checkpointHistory)
   const setCameraViewRef = useRef(setCameraView)
   const draggingNodeRef = useRef(false)
@@ -157,7 +174,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
     edgesRef.current = edges
     groupLabelsRef.current = groupLabels
-    selectedNodeIdRef.current = selectedNodeId
+    selectedNodeIdsRef.current = selectedNodeIds ?? []
     selectedSignalRef.current = selectedSignal
     trafficModeRef.current = trafficMode
     alertActiveRef.current = alertActive
@@ -165,15 +182,17 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     spinSpeedRef.current = spinSpeed
     backgroundColorRef.current = backgroundColor
     selectNodeRef.current = selectNode
+    selectNodesRef.current = selectNodes
+    toggleNodeSelectionRef.current = toggleNodeSelection
     setEditModeRef.current = setEditMode
-    moveNodeRef.current = moveNode
+    moveNodesRef.current = moveNodes
     checkpointHistoryRef.current = checkpointHistory
     setCameraViewRef.current = setCameraView
   }, [
     nodes,
     edges,
     groupLabels,
-    selectedNodeId,
+    selectedNodeIds,
     selectedSignal,
     trafficMode,
     alertActive,
@@ -181,8 +200,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     spinSpeed,
     backgroundColor,
     selectNode,
+    selectNodes,
+    toggleNodeSelection,
     setEditMode,
-    moveNode,
+    moveNodes,
     checkpointHistory,
     setCameraView,
   ])
@@ -306,6 +327,43 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       pinchDistance: null,
     }
     let nodeDrag: NodeDragState | null = null
+    let marquee: MarqueeState | null = null
+    let selectionLocked = false
+
+    const hideMarquee = () => {
+      const box = marqueeRef.current
+      if (!box) return
+      box.style.display = 'none'
+    }
+
+    const drawMarquee = (state: MarqueeState) => {
+      const box = marqueeRef.current
+      if (!box) return
+      const bounds = container.getBoundingClientRect()
+      const left = Math.min(state.startX, state.currentX) - bounds.left
+      const top = Math.min(state.startY, state.currentY) - bounds.top
+      box.style.display = 'block'
+      box.style.left = `${left}px`
+      box.style.top = `${top}px`
+      box.style.width = `${Math.abs(state.currentX - state.startX)}px`
+      box.style.height = `${Math.abs(state.currentY - state.startY)}px`
+    }
+
+    const nodesInMarquee = (state: MarqueeState) => {
+      const left = Math.min(state.startX, state.currentX)
+      const right = Math.max(state.startX, state.currentX)
+      const top = Math.min(state.startY, state.currentY)
+      const bottom = Math.max(state.startY, state.currentY)
+      const rect = canvas.getBoundingClientRect()
+      return nodesRef.current.flatMap((node) => {
+        projected.set(node.position[0], node.position[1], node.position[2])
+        projected.project(camera)
+        if (projected.z > 1) return []
+        const x = rect.left + (projected.x * 0.5 + 0.5) * rect.width
+        const y = rect.top + (-projected.y * 0.5 + 0.5) * rect.height
+        return x >= left && x <= right && y >= top && y <= bottom ? [node.id] : []
+      })
+    }
     let cameraSaveTimer = 0
     let lastCameraSave = 0
     applyCamera(camera, orbit)
@@ -516,13 +574,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     resize()
 
     const connectedToSelection = (nodeId: string): boolean => {
-      const selected = selectedNodeIdRef.current
-      if (!selected) return false
-      if (nodeId === selected) return true
+      const selectedIds = selectedNodeIdsRef.current
+      if (selectedIds.length === 0) return false
+      if (selectedIds.includes(nodeId)) return true
       return edgesRef.current.some(
         (edge) =>
-          (edge.source === selected && edge.target === nodeId) ||
-          (edge.target === selected && edge.source === nodeId),
+          (selectedIds.includes(edge.source) && edge.target === nodeId) ||
+          (selectedIds.includes(edge.target) && edge.source === nodeId),
       )
     }
 
@@ -579,12 +637,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const elapsed = timer.getElapsed()
       const load = trafficModeRef.current === 'high' ? HIGH_LOAD_MULTIPLIER : 1
       const signal = selectedSignalRef.current
-      const selected = selectedNodeIdRef.current
+      const selectedIds = selectedNodeIdsRef.current
+      const selected = selectedIds.length > 0
       const alerting = alertActiveRef.current
 
       const spin = Number.isFinite(spinSpeedRef.current) ? spinSpeedRef.current : DEFAULT_SPIN_SPEED
 
-      if (autoRotateRef.current && !orbit.dragging && !nodeDrag) {
+      if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !marquee) {
         orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
         applyCamera(camera, orbit)
         if (performance.now() - lastCameraSave > 1200) saveCameraView()
@@ -602,7 +661,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (bodyMaterial instanceof THREE.MeshStandardMaterial) {
           bodyMaterial.emissiveIntensity = dimmed
             ? 0.08
-            : runtime.id === selected
+            : selectedIds.includes(runtime.id)
               ? 0.22
               : runtime.baseEmissive
           bodyMaterial.transparent = dimmed
@@ -637,7 +696,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       for (const runtime of edgeRuntimes) {
         const matchesSignal = !signal || runtime.signalTag === signal
         const selectedRelated =
-          !selected || runtime.source === selected || runtime.target === selected
+          !selected || selectedIds.includes(runtime.source) || selectedIds.includes(runtime.target)
         const dimmed = !matchesSignal || !selectedRelated
         const material = runtime.mesh.material
         if (material instanceof THREE.MeshBasicMaterial) {
@@ -651,7 +710,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           !selected ||
           edgesRef.current.some(
             (edge) =>
-              edge.id === packet.edgeId && (edge.source === selected || edge.target === selected),
+              edge.id === packet.edgeId &&
+              (selectedIds.includes(edge.source) || selectedIds.includes(edge.target)),
           )
         const visible = matchesSignal && selectedRelated
         packet.mesh.visible = visible
@@ -684,12 +744,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       return { nodeId, point: hit.point.clone() }
     }
 
-    const hitTest = (clientX: number, clientY: number) => {
+    const additiveSelect = (event: PointerEvent) => event.shiftKey || event.metaKey || event.ctrlKey
+
+    const hitTest = (clientX: number, clientY: number, additive: boolean) => {
       const picked = pickNode(clientX, clientY)
       if (picked) {
-        selectNodeRef.current(picked.nodeId)
+        if (additive) toggleNodeSelectionRef.current(picked.nodeId)
+        else selectNodeRef.current(picked.nodeId)
         setEditModeRef.current(true)
-      } else {
+      } else if (!additive) {
         selectNodeRef.current(null)
       }
     }
@@ -701,12 +764,17 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const intersection = new THREE.Vector3()
       if (!raycaster.ray.intersectPlane(drag.plane, intersection)) return
       const next = intersection.add(drag.offset)
-      const position = clampNodePosition([next.x, next.y, next.z])
-      nodesRef.current = nodesRef.current.map((node) =>
-        node.id === drag.id ? { ...node, position } : node,
-      )
-      const runtime = nodeRuntimes.find((entry) => entry.id === drag.id)
-      runtime?.group.position.set(position[0], position[1], position[2])
+      const anchorStart = drag.origins[drag.anchorId]
+      if (!anchorStart) return
+      const delta: Vec3 = [next.x - anchorStart[0], next.y - anchorStart[1], next.z - anchorStart[2]]
+      nodesRef.current = nodesRef.current.map((node) => {
+        const origin = drag.origins[node.id]
+        if (!origin) return node
+        const position = clampNodePosition([origin[0] + delta[0], origin[1] + delta[1], origin[2] + delta[2]])
+        const runtime = nodeRuntimes.find((entry) => entry.id === node.id)
+        runtime?.group.position.set(position[0], position[1], position[2])
+        return { ...node, position }
+      })
       rebuildEdges()
     }
 
@@ -719,25 +787,55 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.moved = false
       orbit.lastX = event.clientX
       orbit.lastY = event.clientY
+      selectionLocked = false
 
       const picked = pickNode(event.clientX, event.clientY)
       if (picked) {
         const runtime = nodeRuntimes.find((entry) => entry.id === picked.nodeId)
         if (runtime) {
+          const additive = additiveSelect(event)
+          const currentIds = usePipelineStore.getState().selectedNodeIds ?? []
+          let dragIds: string[]
+          if (additive) {
+            toggleNodeSelectionRef.current(picked.nodeId)
+            dragIds = usePipelineStore.getState().selectedNodeIds ?? []
+            if (!dragIds.includes(picked.nodeId)) {
+              nodeDrag = null
+              draggingNodeRef.current = false
+              orbit.dragging = false
+              selectionLocked = true
+              canvas.style.cursor = 'grab'
+              setEditModeRef.current(true)
+              return
+            }
+          } else if (currentIds.includes(picked.nodeId) && currentIds.length > 1) {
+            dragIds = currentIds
+          } else {
+            selectNodeRef.current(picked.nodeId)
+            dragIds = [picked.nodeId]
+          }
+
+          const origins: Record<string, Vec3> = {}
+          for (const id of dragIds) {
+            const node = nodesRef.current.find((entry) => entry.id === id)
+            if (node) origins[id] = [...node.position]
+          }
           const normal = new THREE.Vector3()
           camera.getWorldDirection(normal)
           const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, runtime.group.position)
           nodeDrag = {
-            id: picked.nodeId,
+            ids: dragIds,
+            anchorId: picked.nodeId,
+            origins,
             plane,
             offset: runtime.group.position.clone().sub(picked.point),
             moved: false,
             historyRecorded: false,
+            additive,
           }
           draggingNodeRef.current = true
           orbit.dragging = false
           canvas.style.cursor = 'grabbing'
-          selectNodeRef.current(picked.nodeId)
           setEditModeRef.current(true)
           return
         }
@@ -745,11 +843,34 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
       nodeDrag = null
       draggingNodeRef.current = false
-      orbit.dragging = true
-      canvas.style.cursor = 'grabbing'
+      if (event.altKey || event.button === 2) {
+        orbit.dragging = true
+        canvas.style.cursor = 'grabbing'
+        return
+      }
+      marquee = {
+        startX: event.clientX,
+        startY: event.clientY,
+        currentX: event.clientX,
+        currentY: event.clientY,
+        additive: additiveSelect(event),
+        moved: false,
+      }
+      orbit.dragging = false
+      canvas.style.cursor = 'crosshair'
     }
 
     const onPointerMove = (event: PointerEvent) => {
+      if (marquee) {
+        marquee.currentX = event.clientX
+        marquee.currentY = event.clientY
+        if (Math.hypot(marquee.currentX - marquee.startX, marquee.currentY - marquee.startY) > 3) {
+          marquee.moved = true
+        }
+        if (marquee.moved) drawMarquee(marquee)
+        return
+      }
+
       if (nodeDrag) {
         const dx = event.clientX - orbit.lastX
         const dy = event.clientY - orbit.lastY
@@ -787,16 +908,41 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (canvas.hasPointerCapture(event.pointerId)) {
         canvas.releasePointerCapture(event.pointerId)
       }
+      if (selectionLocked) {
+        selectionLocked = false
+        canvas.style.cursor = 'grab'
+        return
+      }
+      if (marquee) {
+        const box = marquee
+        marquee = null
+        hideMarquee()
+        canvas.style.cursor = 'default'
+        if (!box.moved) {
+          hitTest(event.clientX, event.clientY, box.additive)
+          return
+        }
+        const hits = nodesInMarquee(box)
+        const next = box.additive
+          ? [...(usePipelineStore.getState().selectedNodeIds ?? []), ...hits]
+          : hits
+        selectNodesRef.current(next)
+        return
+      }
       if (nodeDrag) {
         const dragged = nodeDrag
         nodeDrag = null
         draggingNodeRef.current = false
         canvas.style.cursor = 'grab'
         if (dragged.moved) {
-          const node = nodesRef.current.find((entry) => entry.id === dragged.id)
-          if (node) moveNodeRef.current(dragged.id, node.position)
-        } else {
-          hitTest(event.clientX, event.clientY)
+          moveNodesRef.current(
+            dragged.ids.flatMap((id) => {
+              const node = nodesRef.current.find((entry) => entry.id === id)
+              return node ? [{ id, position: node.position }] : []
+            }),
+          )
+        } else if (!dragged.additive && dragged.ids.length > 1) {
+          selectNodeRef.current(dragged.anchorId)
         }
         return
       }
@@ -804,7 +950,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.dragging = false
       canvas.style.cursor = 'default'
       if (wasDrag) saveCameraView(true)
-      if (!wasDrag) hitTest(event.clientX, event.clientY)
+      if (!wasDrag) hitTest(event.clientX, event.clientY, additiveSelect(event))
     }
 
     const onWheel = (event: WheelEvent) => {
@@ -827,6 +973,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
         orbit.dragging = false
         nodeDrag = null
+        marquee = null
+        hideMarquee()
         draggingNodeRef.current = false
         return
       }
@@ -865,6 +1013,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     canvas.style.touchAction = 'none'
+    const preventMenu = (event: Event) => event.preventDefault()
+    canvas.addEventListener('contextmenu', preventMenu)
     canvas.addEventListener('pointerdown', onPointerDownCapture)
     canvas.addEventListener('pointermove', onPointerMoveCapture)
     canvas.addEventListener('pointerup', onPointerUpCapture)
@@ -891,6 +1041,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       resizeObserver.disconnect()
       window.removeEventListener('resize', resize)
       window.removeEventListener('pagehide', onPageHide)
+      canvas.removeEventListener('contextmenu', preventMenu)
       canvas.removeEventListener('pointerdown', onPointerDownCapture)
       canvas.removeEventListener('pointermove', onPointerMoveCapture)
       canvas.removeEventListener('pointerup', onPointerUpCapture)
@@ -932,6 +1083,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       style={{ background: sceneBackgroundColor(backgroundColor) }}
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
+      <div
+        ref={marqueeRef}
+        className="pointer-events-none absolute hidden rounded-[4px] border border-[#69BFE0] bg-[#69BFE0]/15"
+        style={{ display: 'none' }}
+      />
       <div ref={overlayRef} className="pointer-events-none absolute inset-0 overflow-hidden">
         {nodes.map((node) => {
           const dimmed =
@@ -941,12 +1097,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
                   edge.signalTag === selectedSignal &&
                   (edge.source === node.id || edge.target === node.id),
               )) ||
-            (selectedNodeId !== null &&
-              selectedNodeId !== node.id &&
+            ((selectedNodeIds?.length ?? 0) > 0 &&
+              !(selectedNodeIds ?? []).includes(node.id) &&
               !edges.some(
                 (edge) =>
-                  (edge.source === selectedNodeId && edge.target === node.id) ||
-                  (edge.target === selectedNodeId && edge.source === node.id),
+                  ((selectedNodeIds ?? []).includes(edge.source) && edge.target === node.id) ||
+                  ((selectedNodeIds ?? []).includes(edge.target) && edge.source === node.id),
               ))
           return (
             <div

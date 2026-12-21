@@ -13,6 +13,7 @@ export default function App() {
   const setEditorWidth = usePipelineStore((state) => state.setEditorWidth)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
+  const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const toast = usePipelineStore((state) => state.toast)
@@ -87,7 +88,7 @@ export default function App() {
             <div className="absolute inset-0">
               <PipelineScene3D ref={sceneRef} />
               <div className="pointer-events-none absolute left-3 top-3 hidden rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] px-2 py-1 font-mono text-[9px] text-[#8aa0a6] sm:block">
-                Drag a node to move · Drag empty space to orbit · Scroll to zoom
+                Drag empty space to select · Drag a node to move · Alt-drag or right-drag to orbit · Scroll to zoom
               </div>
               {alertActive && (
                 <div className="pointer-events-none absolute right-3 top-3 rounded-full border border-[#F27570]/50 bg-[#F27570]/10 px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-[#F27570]">
@@ -96,7 +97,12 @@ export default function App() {
               )}
             </div>
 
-            {selectedNode && (
+            {(selectedNodeIds?.length ?? 0) > 1 ? (
+              <div className="absolute bottom-3 left-3 z-20 w-[min(92vw,260px)] rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] p-2.5">
+                <div className="font-mono text-[11px] font-medium text-[#EDE6D9]">{selectedNodeIds.length} nodes selected</div>
+                <div className="mt-1 font-mono text-[10px] text-[#8aa0a6]">Drag any selected node to move the group.</div>
+              </div>
+            ) : selectedNode ? (
               <div className="absolute bottom-3 left-3 z-20 w-[min(92vw,260px)] rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] p-2.5">
                 <div className="flex items-start gap-2">
                   <span
@@ -112,7 +118,7 @@ export default function App() {
                   </div>
                 </div>
               </div>
-            )}
+            ) : null}
           </div>
         </main>
 

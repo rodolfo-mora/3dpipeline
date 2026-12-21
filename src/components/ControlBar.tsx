@@ -138,7 +138,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   }
 
   return (
-    <header className="relative z-30 border-b border-[#2a4548] bg-[#122022] px-3 py-2 md:px-4">
+    <header className="relative z-50 border-b border-[#2a4548] bg-[#122022] px-3 py-2 md:px-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-2 flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-[#3a5558] bg-[#0d181a]">
