@@ -1,4 +1,13 @@
+import { GROUP_LABEL_Y_OFFSET, clampLabelPosition } from './constants'
 import type { GroupLabel, NodeConfig, Vec3 } from '../types/pipeline'
+
+function isVec3(value: unknown): value is Vec3 {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((entry) => typeof entry === 'number' && Number.isFinite(entry))
+  )
+}
 
 export function isGroupLabel(value: unknown): value is GroupLabel {
   return (
@@ -10,16 +19,46 @@ export function isGroupLabel(value: unknown): value is GroupLabel {
     typeof value.id === 'string' &&
     typeof value.text === 'string' &&
     Array.isArray(value.nodeIds) &&
-    value.nodeIds.every((id) => typeof id === 'string')
+    value.nodeIds.every((id) => typeof id === 'string') &&
+    (!('position' in value) || value.position === undefined || isVec3(value.position))
   )
+}
+
+export function defaultGroupLabelPosition(index: number): Vec3 {
+  return [((index % 5) - 2) * 1.4, 1.6, Math.floor(index / 5) * 1.2]
+}
+
+export function groupLabelPosition(label: GroupLabel, nodes: NodeConfig[]): Vec3 | null {
+  if (isVec3(label.position)) return label.position
+  const members = nodes.filter((node) => label.nodeIds.includes(node.id))
+  if (members.length === 0) return null
+  const total = members.reduce(
+    (sum, node) => [sum[0] + node.position[0], Math.max(sum[1], node.position[1]), sum[2] + node.position[2]] as Vec3,
+    [0, Number.NEGATIVE_INFINITY, 0] as Vec3,
+  )
+  return [total[0] / members.length, total[1] + GROUP_LABEL_Y_OFFSET, total[2] / members.length]
+}
+
+export function normalizeGroupLabel(label: GroupLabel, nodes: NodeConfig[], index = 0): GroupLabel {
+  const fallback = groupLabelPosition(label, nodes) ?? defaultGroupLabelPosition(index)
+  return {
+    ...label,
+    position: clampLabelPosition(isVec3(label.position) ? label.position : fallback),
+  }
 }
 
 export function pruneGroupLabels(labels: GroupLabel[], nodes: NodeConfig[]): GroupLabel[] {
   const ids = new Set(nodes.map((node) => node.id))
-  return labels.map((label) => ({
-    ...label,
-    nodeIds: label.nodeIds.filter((id) => ids.has(id)),
-  }))
+  return labels.map((label, index) =>
+    normalizeGroupLabel(
+      {
+        ...label,
+        nodeIds: label.nodeIds.filter((id) => ids.has(id)),
+      },
+      nodes,
+      index,
+    ),
+  )
 }
 
 export function syncGroupLabelsForNodes(
@@ -45,14 +84,4 @@ export function syncGroupLabelsForNodes(
     }
     return { ...label, nodeIds }
   })
-}
-
-export function groupLabelPosition(label: GroupLabel, nodes: NodeConfig[]): Vec3 | null {
-  const members = nodes.filter((node) => label.nodeIds.includes(node.id))
-  if (members.length === 0) return null
-  const total = members.reduce(
-    (sum, node) => [sum[0] + node.position[0], Math.max(sum[1], node.position[1]), sum[2] + node.position[2]] as Vec3,
-    [0, Number.NEGATIVE_INFINITY, 0] as Vec3,
-  )
-  return [total[0] / members.length, total[1], total[2] / members.length]
 }

@@ -94,6 +94,7 @@ export interface GroupLabel {
   id: string
   text: string
   nodeIds: string[]
+  position: Vec3
 }
 
 export interface PipelineSnapshot {

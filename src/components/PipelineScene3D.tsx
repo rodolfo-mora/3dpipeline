@@ -6,20 +6,20 @@ import {
   FOG_DENSITY,
   GRID_Y,
   DEFAULT_SPIN_SPEED,
-  GROUP_LABEL_Y_OFFSET,
   HIGH_LOAD_MULTIPLIER,
+  HIGH_LOAD_PACKET_COPIES,
   LABEL_Y_OFFSET,
   MAX_CAMERA_PHI,
   MIN_CAMERA_PHI,
   MAX_CAMERA_RADIUS,
   MIN_CAMERA_RADIUS,
   clampCameraView,
+  clampLabelPosition,
   clampNodePosition,
   defaultCameraView,
   RECORD_DURATION_MS,
   RECORD_FILENAME,
 } from '../lib/constants'
-import { groupLabelPosition } from '../lib/groupLabels'
 import {
   clearGroup,
   createContactShadowTexture,
@@ -101,6 +101,14 @@ interface NodeDragState {
   additive: boolean
 }
 
+interface LabelDragState {
+  id: string
+  plane: THREE.Plane
+  offset: THREE.Vector3
+  moved: boolean
+  historyRecorded: boolean
+}
+
 function pickRecorderMime(): string | undefined {
   if (typeof MediaRecorder === 'undefined') return undefined
   if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) return 'video/webm;codecs=vp9'
@@ -150,6 +158,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const toggleNodeSelection = usePipelineStore((state) => state.toggleNodeSelection)
   const setEditMode = usePipelineStore((state) => state.setEditMode)
   const moveNodes = usePipelineStore((state) => state.moveNodes)
+  const moveGroupLabel = usePipelineStore((state) => state.moveGroupLabel)
   const checkpointHistory = usePipelineStore((state) => state.checkpointHistory)
   const setCameraView = usePipelineStore((state) => state.setCameraView)
 
@@ -168,11 +177,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const toggleNodeSelectionRef = useRef(toggleNodeSelection)
   const setEditModeRef = useRef(setEditMode)
   const moveNodesRef = useRef(moveNodes)
+  const moveGroupLabelRef = useRef(moveGroupLabel)
   const checkpointHistoryRef = useRef(checkpointHistory)
   const setCameraViewRef = useRef(setCameraView)
   const draggingNodeRef = useRef(false)
+  const draggingLabelRef = useRef(false)
 
   const rebuildRef = useRef<(() => void) | null>(null)
+  const rebuildEdgesRef = useRef<(() => void) | null>(null)
   const applyBackgroundRef = useRef<((color: string) => void) | null>(null)
   const applyStoredCameraRef = useRef<(() => void) | null>(null)
 
@@ -181,7 +193,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       nodesRef.current = nodes
     }
     edgesRef.current = edges
-    groupLabelsRef.current = groupLabels
+    if (!draggingLabelRef.current) {
+      groupLabelsRef.current = groupLabels
+    }
     selectedNodeIdsRef.current = selectedNodeIds ?? []
     selectedSignalRef.current = selectedSignal
     trafficModeRef.current = trafficMode
@@ -194,6 +208,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     toggleNodeSelectionRef.current = toggleNodeSelection
     setEditModeRef.current = setEditMode
     moveNodesRef.current = moveNodes
+    moveGroupLabelRef.current = moveGroupLabel
     checkpointHistoryRef.current = checkpointHistory
     setCameraViewRef.current = setCameraView
   }, [
@@ -212,6 +227,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     toggleNodeSelection,
     setEditMode,
     moveNodes,
+    moveGroupLabel,
     checkpointHistory,
     setCameraView,
   ])
@@ -364,6 +380,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       pinchDistance: null,
     }
     let nodeDrag: NodeDragState | null = null
+    let labelDrag: LabelDragState | null = null
     let marquee: MarqueeState | null = null
     let selectionLocked = false
 
@@ -607,13 +624,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           })
         }
 
-        spawnPackets(edge, addPacket)
+        const copies = trafficModeRef.current === 'high' ? HIGH_LOAD_PACKET_COPIES : 1
+        spawnPackets(edge, addPacket, copies)
       }
 
-      packetRuntimes.forEach((packet, index) => {
-        const previous = previousPacketTs[index]
-        if (previous !== undefined) packet.t = previous
-      })
+      if (previousPacketTs.length === packetRuntimes.length) {
+        packetRuntimes.forEach((packet, index) => {
+          const previous = previousPacketTs[index]
+          if (previous !== undefined) packet.t = previous
+        })
+      }
     }
 
     const rebuild = () => {
@@ -638,6 +658,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     applyBackgroundRef.current = applyBackground
     rebuildRef.current = rebuild
+    rebuildEdgesRef.current = rebuildEdges
     rebuild()
     resize()
 
@@ -682,17 +703,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       groupEls.forEach((label) => {
         const id = label.dataset.groupLabelId
         const group = groupLabelsRef.current.find((entry) => entry.id === id)
-        const position = group ? groupLabelPosition(group, nodesRef.current) : null
-        if (!position) {
+        if (!group) {
           label.style.opacity = '0'
           return
         }
-        projected.set(position[0], position[1] + GROUP_LABEL_Y_OFFSET, position[2])
+        projected.set(group.position[0], group.position[1], group.position[2])
         projected.project(camera)
         const x = THREE.MathUtils.clamp((projected.x * 0.5 + 0.5) * width, 72, width - 72)
         const y = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * height, 18, height - 36)
         const behind = projected.z > 1
-        label.style.transform = `translate(-50%, -120%) translate(${x}px, ${y}px)`
+        label.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`
         label.style.opacity = behind ? '0' : '1'
       })
     }
@@ -711,7 +731,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
       const spin = Number.isFinite(spinSpeedRef.current) ? spinSpeedRef.current : DEFAULT_SPIN_SPEED
 
-      if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !marquee) {
+      if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !labelDrag && !marquee) {
         orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
         applyCamera(camera, orbit)
         if (performance.now() - lastCameraSave > 1200) saveCameraView()
@@ -818,6 +838,24 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       return { nodeId, point: hit.point.clone() }
     }
 
+    const pickLabel = (clientX: number, clientY: number) => {
+      const labels = [...overlay.querySelectorAll<HTMLElement>('[data-group-label-id]')].reverse()
+      for (const label of labels) {
+        if (label.style.opacity === '0') continue
+        const bounds = label.getBoundingClientRect()
+        if (
+          clientX >= bounds.left &&
+          clientX <= bounds.right &&
+          clientY >= bounds.top &&
+          clientY <= bounds.bottom
+        ) {
+          const id = label.dataset.groupLabelId
+          if (id) return id
+        }
+      }
+      return null
+    }
+
     const additiveSelect = (event: PointerEvent) => event.shiftKey || event.metaKey || event.ctrlKey
 
     const hitTest = (clientX: number, clientY: number, additive: boolean) => {
@@ -852,6 +890,22 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       rebuildEdges()
     }
 
+    const applyDraggedLabelPosition = (clientX: number, clientY: number) => {
+      const drag = labelDrag
+      if (!drag) return
+      setPointerFromEvent(clientX, clientY)
+      const intersection = new THREE.Vector3()
+      if (!raycaster.ray.intersectPlane(drag.plane, intersection)) return
+      const next = clampLabelPosition([
+        intersection.x + drag.offset.x,
+        intersection.y + drag.offset.y,
+        intersection.z + drag.offset.z,
+      ])
+      groupLabelsRef.current = groupLabelsRef.current.map((label) =>
+        label.id === drag.id ? { ...label, position: next } : label,
+      )
+    }
+
     const onPointerDown = (event: PointerEvent) => {
       try {
         canvas.setPointerCapture(event.pointerId)
@@ -862,6 +916,34 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.lastX = event.clientX
       orbit.lastY = event.clientY
       selectionLocked = false
+
+      const pickedLabel = pickLabel(event.clientX, event.clientY)
+      if (pickedLabel) {
+        const label = groupLabelsRef.current.find((entry) => entry.id === pickedLabel)
+        if (label) {
+          const anchor = new THREE.Vector3(...label.position)
+          const normal = new THREE.Vector3()
+          camera.getWorldDirection(normal)
+          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, anchor)
+          setPointerFromEvent(event.clientX, event.clientY)
+          const hit = new THREE.Vector3()
+          const grabbed = raycaster.ray.intersectPlane(plane, hit) ? hit : anchor
+          labelDrag = {
+            id: label.id,
+            plane,
+            offset: anchor.clone().sub(grabbed),
+            moved: false,
+            historyRecorded: false,
+          }
+          nodeDrag = null
+          draggingNodeRef.current = false
+          draggingLabelRef.current = true
+          orbit.dragging = false
+          canvas.style.cursor = 'grabbing'
+          setEditModeRef.current(true)
+          return
+        }
+      }
 
       const picked = pickNode(event.clientX, event.clientY)
       if (picked) {
@@ -945,6 +1027,23 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         return
       }
 
+      if (labelDrag) {
+        const dx = event.clientX - orbit.lastX
+        const dy = event.clientY - orbit.lastY
+        if (Math.hypot(dx, dy) > 3) {
+          labelDrag.moved = true
+          orbit.moved = true
+          if (!labelDrag.historyRecorded) {
+            checkpointHistoryRef.current()
+            labelDrag.historyRecorded = true
+          }
+        }
+        orbit.lastX = event.clientX
+        orbit.lastY = event.clientY
+        if (labelDrag.moved) applyDraggedLabelPosition(event.clientX, event.clientY)
+        return
+      }
+
       if (nodeDrag) {
         const dx = event.clientX - orbit.lastX
         const dy = event.clientY - orbit.lastY
@@ -963,7 +1062,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
 
       if (!orbit.dragging) {
-        const hovering = pickNode(event.clientX, event.clientY)
+        const hoveringLabel = pickLabel(event.clientX, event.clientY)
+        const hovering = hoveringLabel ? true : pickNode(event.clientX, event.clientY)
         canvas.style.cursor = hovering ? 'grab' : 'default'
         return
       }
@@ -1001,6 +1101,17 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           ? [...(usePipelineStore.getState().selectedNodeIds ?? []), ...hits]
           : hits
         selectNodesRef.current(next)
+        return
+      }
+      if (labelDrag) {
+        const dragged = labelDrag
+        labelDrag = null
+        draggingLabelRef.current = false
+        canvas.style.cursor = 'grab'
+        if (dragged.moved) {
+          const label = groupLabelsRef.current.find((entry) => entry.id === dragged.id)
+          if (label) moveGroupLabelRef.current(dragged.id, label.position)
+        }
         return
       }
       if (nodeDrag) {
@@ -1047,9 +1158,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
         orbit.dragging = false
         nodeDrag = null
+        labelDrag = null
         marquee = null
         hideMarquee()
         draggingNodeRef.current = false
+        draggingLabelRef.current = false
         return
       }
       onPointerDown(event)
@@ -1109,6 +1222,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       window.clearTimeout(cameraSaveTimer)
       window.cancelAnimationFrame(frameId)
       rebuildRef.current = null
+      rebuildEdgesRef.current = null
       applyBackgroundRef.current = null
       applyStoredCameraRef.current = null
       rendererRef.current = null
@@ -1141,6 +1255,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     if (draggingNodeRef.current) return
     rebuildRef.current?.()
   }, [nodes, edges])
+
+  useEffect(() => {
+    rebuildEdgesRef.current?.()
+  }, [trafficMode])
 
   useEffect(() => {
     applyBackgroundRef.current?.(backgroundColor)
@@ -1233,17 +1351,27 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 function spawnPackets(
   edge: EdgeConfig,
   addPacket: (color: string, reverse: boolean, offset: number) => void,
+  copies: number,
 ): void {
+  const count = Math.max(1, copies)
+  const addCopies = (color: string, reverse: boolean, start: number) => {
+    for (let index = 0; index < count; index += 1) {
+      const step = index / count
+      const offset = reverse ? (start - step + 1) % 1 : (start + step) % 1
+      addPacket(color, reverse, offset)
+    }
+  }
+
   if (edge.flowDirection === 'forward') {
-    addPacket(edge.color, false, 0)
+    addCopies(edge.color, false, 0)
     return
   }
   if (edge.flowDirection === 'backward') {
-    addPacket(edge.responseColor ?? edge.color, true, 1)
+    addCopies(edge.responseColor ?? edge.color, true, 1)
     return
   }
-  addPacket(edge.color, false, 0)
-  addPacket(edge.responseColor ?? DEFAULT_RESPONSE_COLOR, true, 0.5)
+  addCopies(edge.color, false, 0)
+  addCopies(edge.responseColor ?? DEFAULT_RESPONSE_COLOR, true, 0.5)
 }
 
 function disposeGridMaterial(grid: THREE.GridHelper): void {

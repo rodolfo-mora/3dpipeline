@@ -29,6 +29,14 @@ export function clampNodePosition(position: [number, number, number]): [number, 
   ]
 }
 
+export function clampLabelPosition(position: [number, number, number]): [number, number, number] {
+  return [
+    Math.min(16, Math.max(-16, position[0])),
+    Math.min(8, Math.max(GRID_Y + 0.2, position[1])),
+    Math.min(16, Math.max(-16, position[2])),
+  ]
+}
+
 export function clampSpinSpeed(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_SPIN_SPEED
   return Math.min(MAX_SPIN_SPEED, Math.max(MIN_SPIN_SPEED, value))
@@ -66,6 +74,7 @@ export function clampCameraView(view: { theta: number; phi: number; radius: numb
 export const NORMAL_EPS = 14280
 export const HIGH_EPS = 42800
 export const HIGH_LOAD_MULTIPLIER = 2.6
+export const HIGH_LOAD_PACKET_COPIES = 3
 export const RECORD_DURATION_MS = 5000
 export const RECORD_FILENAME = 'pipeline-3d.webm'
 

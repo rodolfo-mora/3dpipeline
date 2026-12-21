@@ -12,7 +12,7 @@ import {
   type TrafficMode,
   type Vec3,
 } from '../types/pipeline'
-import { isGroupLabel } from './groupLabels'
+import { isGroupLabel, pruneGroupLabels } from './groupLabels'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -114,7 +114,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
     return {
       nodes: parsed.nodes,
       edges: parsed.edges,
-      groupLabels: parsed.groupLabels ?? [],
+      groupLabels: pruneGroupLabels(parsed.groupLabels ?? [], parsed.nodes),
       backgroundColor: parsed.backgroundColor,
       labelColor: parsed.labelColor,
     }

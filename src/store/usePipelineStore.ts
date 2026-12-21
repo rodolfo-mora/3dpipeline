@@ -9,11 +9,17 @@ import {
   STORAGE_KEY,
   clampCameraView,
   clampEditorWidth,
+  clampLabelPosition,
   clampNodePosition,
   clampSpinSpeed,
 } from '../lib/constants'
 import { createId } from '../lib/ids'
-import { isGroupLabel, pruneGroupLabels, syncGroupLabelsForNodes } from '../lib/groupLabels'
+import {
+  defaultGroupLabelPosition,
+  isGroupLabel,
+  pruneGroupLabels,
+  syncGroupLabelsForNodes,
+} from '../lib/groupLabels'
 import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
 import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode } from '../lib/validation'
 import type {
@@ -75,10 +81,12 @@ interface PipelineState {
   addGroupLabel: (text: string) => void
   updateGroupLabel: (id: string, patch: Partial<Pick<GroupLabel, 'text' | 'nodeIds'>>) => void
   toggleGroupLabelNode: (id: string, nodeId: string) => void
+  moveGroupLabel: (id: string, position: Vec3) => void
   removeGroupLabel: (id: string) => void
   checkpointHistory: () => void
   moveNode: (id: string, position: Vec3) => void
   moveNodes: (updates: { id: string; position: Vec3 }[]) => void
+  snapSelectedToHeight: (height: number) => void
   updateNode: (id: string, patch: Partial<NodeConfig>) => void
   removeNode: (id: string) => void
   addEdge: (source: string, target: string) => void
@@ -168,7 +176,7 @@ function persistedTopology(value: unknown): PipelineSnapshot | null {
   if (!isPipelineSnapshot(topology)) return null
   const groupLabels =
     'groupLabels' in value && Array.isArray(value.groupLabels) ? value.groupLabels.filter(isGroupLabel) : []
-  return { ...topology, groupLabels }
+  return { ...topology, groupLabels: pruneGroupLabels(groupLabels, topology.nodes) }
 }
 
 function snapshotOf(nodes: NodeConfig[], edges: EdgeConfig[], groupLabels: GroupLabel[]): PipelineSnapshot {
@@ -331,12 +339,17 @@ export const usePipelineStore = create<PipelineState>()(
             return
           }
           pushHistory()
-          const label: GroupLabel = { id: createId('label'), text: cleaned, nodeIds: [] }
+          const label: GroupLabel = {
+            id: createId('label'),
+            text: cleaned,
+            nodeIds: [],
+            position: clampLabelPosition(defaultGroupLabelPosition(get().groupLabels.length)),
+          }
           set({
             groupLabels: [...get().groupLabels, label],
             editMode: true,
             presetId: 'custom',
-            toast: `Created label ${cleaned}.`,
+            toast: `Created label ${cleaned}. Drag it in the scene to place it.`,
           })
         },
 
@@ -370,6 +383,15 @@ export const usePipelineStore = create<PipelineState>()(
           })
         },
 
+        moveGroupLabel: (id, position) => {
+          set({
+            groupLabels: get().groupLabels.map((label) =>
+              label.id === id ? { ...label, position: clampLabelPosition(position) } : label,
+            ),
+            presetId: 'custom',
+          })
+        },
+
         removeGroupLabel: (id) => {
           pushHistory()
           set({
@@ -394,6 +416,30 @@ export const usePipelineStore = create<PipelineState>()(
               return position ? { ...node, position } : node
             }),
             presetId: 'custom',
+          })
+        },
+
+        snapSelectedToHeight: (height) => {
+          const ids = get().selectedNodeIds ?? []
+          if (ids.length < 2) {
+            set({ toast: 'Select two or more nodes to snap.' })
+            return
+          }
+          if (!Number.isFinite(height)) {
+            set({ toast: 'Enter a valid height.' })
+            return
+          }
+          pushHistory()
+          const y = clampNodePosition([0, height, 0])[1]
+          const selected = new Set(ids)
+          set({
+            nodes: get().nodes.map((node) =>
+              selected.has(node.id)
+                ? { ...node, position: clampNodePosition([node.position[0], y, node.position[2]]) }
+                : node,
+            ),
+            presetId: 'custom',
+            toast: `Snapped ${ids.length} nodes to height ${y.toFixed(2)}.`,
           })
         },
 
@@ -558,7 +604,7 @@ export const usePipelineStore = create<PipelineState>()(
               position: clampNodePosition(node.position),
             })),
             edges: structuredClone(snapshot.edges),
-            groupLabels: structuredClone(snapshot.groupLabels ?? []),
+            groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes),
             backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
             labelColor: snapshot.labelColor ?? get().labelColor,
             presetId: 'custom',
@@ -579,7 +625,7 @@ export const usePipelineStore = create<PipelineState>()(
               position: clampNodePosition(node.position),
             })),
             edges: structuredClone(snapshot.edges),
-            groupLabels: structuredClone(snapshot.groupLabels ?? []),
+            groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes),
             backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
             labelColor: snapshot.labelColor ?? get().labelColor,
             presetId: 'custom',
@@ -646,7 +692,7 @@ export const usePipelineStore = create<PipelineState>()(
             position: clampNodePosition(node.position),
           })),
           edges: topology.edges,
-          groupLabels: pruneGroupLabels(topology.groupLabels ?? [], topology.nodes),
+          groupLabels: topology.groupLabels ?? [],
           presetId,
           savedPipelineId: savedPipelineId === undefined ? current.savedPipelineId : savedPipelineId,
           savedPipelineName: savedPipelineName === undefined ? current.savedPipelineName : savedPipelineName,

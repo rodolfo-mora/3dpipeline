@@ -2,6 +2,7 @@ import { Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfType, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
+import { SnapHeightControl } from './SnapHeightControl'
 import {
   COLOR_PALETTE,
   COLOR_SWATCHES,
@@ -222,7 +223,7 @@ export function EditorPanel() {
         </section>
 
         <section className="space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
-          <FieldLabel>Group labels</FieldLabel>
+          <FieldLabel>Labels</FieldLabel>
           <form
             className="flex gap-1.5"
             onSubmit={(event) => {
@@ -246,7 +247,7 @@ export function EditorPanel() {
             </button>
           </form>
           {groupLabels.length === 0 ? (
-            <p className="font-mono text-[10px] text-zinc-500">Create a label, then tag the nodes in that group.</p>
+            <p className="font-mono text-[10px] text-zinc-500">Create a label, then drag it anywhere in the scene.</p>
           ) : (
             <div className="space-y-1">
               {groupLabels.map((label) => (
@@ -259,7 +260,9 @@ export function EditorPanel() {
                   }`}
                 >
                   <span className="font-mono text-xs text-zinc-200">{label.text}</span>
-                  <span className="font-mono text-[10px] text-zinc-500">{label.nodeIds.length} nodes</span>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    {label.nodeIds.length > 0 ? `${label.nodeIds.length} nodes` : 'Free'}
+                  </span>
                 </button>
               ))}
             </div>
@@ -284,6 +287,7 @@ export function EditorPanel() {
                   <Trash2 size={14} />
                 </button>
               </div>
+              <p className="font-mono text-[10px] text-zinc-500">Optional: tag nodes in this group.</p>
               <div className="max-h-36 space-y-1 overflow-auto">
                 {nodes.map((node) => (
                   <label key={node.id} className="flex items-center gap-2 font-mono text-[11px] text-zinc-300">
@@ -400,9 +404,12 @@ export function EditorPanel() {
         </section>
 
         {(selectedNodeIds?.length ?? 0) > 1 && (
-          <p className="font-mono text-[10px] text-zinc-500">
-            {selectedNodeIds.length} nodes selected. Drag any selected node to move the group.
-          </p>
+          <div className="space-y-2">
+            <p className="font-mono text-[10px] text-zinc-500">
+              {selectedNodeIds.length} nodes selected. Drag any selected node to move the group.
+            </p>
+            <SnapHeightControl key={(selectedNodeIds ?? []).join('|')} />
+          </div>
         )}
 
         {selectedNode && (
