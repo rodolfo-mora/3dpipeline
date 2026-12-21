@@ -631,6 +631,11 @@ export function floorSurfaceColor(background: string): THREE.Color {
   return color
 }
 
+export function derivedFloorHex(background: string): string {
+  const source = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(background) ? background : '#070c0e'
+  return `#${floorSurfaceColor(source).getHexString()}`
+}
+
 export function createContactShadowTexture(): THREE.CanvasTexture {
   const size = 128
   const canvas = document.createElement('canvas')

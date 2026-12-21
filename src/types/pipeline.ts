@@ -116,6 +116,7 @@ export interface PipelineSnapshot {
   edges: EdgeConfig[]
   groupLabels?: GroupLabel[]
   backgroundColor?: string
+  floorColor?: string
   labelColor?: string
   labelFontSize?: number
   themeWindow?: string

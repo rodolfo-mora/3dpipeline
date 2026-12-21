@@ -102,6 +102,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (!Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false
   if (!value.nodes.every(isNodeConfig) || !value.edges.every(isEdgeConfig)) return false
   if (value.backgroundColor !== undefined && !isHexColor(value.backgroundColor)) return false
+  if (value.floorColor !== undefined && !isHexColor(value.floorColor)) return false
   if (value.labelColor !== undefined && !isHexColor(value.labelColor)) return false
   if (value.themeWindow !== undefined && !isHexColor(value.themeWindow)) return false
   if (value.themePanel !== undefined && !isHexColor(value.themePanel)) return false
@@ -147,6 +148,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
         fontSize: parsed.labelFontSize ?? 10,
       }),
       backgroundColor: parsed.backgroundColor,
+      floorColor: parsed.floorColor,
       labelColor: parsed.labelColor,
       labelFontSize: parsed.labelFontSize,
       themeWindow: parsed.themeWindow,

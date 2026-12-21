@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import * as THREE from 'three'
 import {
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_FLOOR_COLOR,
   DEFAULT_LABEL_COLOR,
   DEFAULT_LABEL_FONT_SIZE,
   clampLabelFontSize,
@@ -31,7 +32,7 @@ import {
   createNodeGeometry,
   createPacketGeometry,
   createSceneEnvironment,
-  floorSurfaceColor,
+  derivedFloorHex,
   hexColor,
 } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
@@ -40,6 +41,10 @@ import { DEFAULT_RESPONSE_COLOR, type EdgeConfig, type PacketShape, type Vec3 } 
 
 function sceneBackgroundColor(value: string): string {
   return isHexColor(value) ? value : DEFAULT_BACKGROUND_COLOR
+}
+
+function sceneFloorColor(value: string, background: string): string {
+  return isHexColor(value) ? value : derivedFloorHex(background) || DEFAULT_FLOOR_COLOR
 }
 
 export interface PipelineSceneHandle {
@@ -158,6 +163,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
+  const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
   const resolvedLabelSize = clampLabelFontSize(
@@ -184,6 +190,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const autoRotateRef = useRef(autoRotate)
   const spinSpeedRef = useRef(spinSpeed)
   const backgroundColorRef = useRef(backgroundColor)
+  const floorColorRef = useRef(floorColor)
   const selectNodeRef = useRef(selectNode)
   const selectNodesRef = useRef(selectNodes)
   const toggleNodeSelectionRef = useRef(toggleNodeSelection)
@@ -197,7 +204,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
   const rebuildRef = useRef<(() => void) | null>(null)
   const rebuildEdgesRef = useRef<(() => void) | null>(null)
-  const applyBackgroundRef = useRef<((color: string) => void) | null>(null)
+  const applyBackgroundRef = useRef<((walls: string, floor: string) => void) | null>(null)
   const applyStoredCameraRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
@@ -215,6 +222,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     autoRotateRef.current = autoRotate
     spinSpeedRef.current = spinSpeed
     backgroundColorRef.current = backgroundColor
+    floorColorRef.current = floorColor
     selectNodeRef.current = selectNode
     selectNodesRef.current = selectNodes
     toggleNodeSelectionRef.current = toggleNodeSelection
@@ -234,6 +242,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     autoRotate,
     spinSpeed,
     backgroundColor,
+    floorColor,
     selectNode,
     selectNodes,
     toggleNodeSelection,
@@ -294,6 +303,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const scene = new THREE.Scene()
     const initialBackground = sceneBackgroundColor(backgroundColorRef.current)
+    const initialFloor = sceneFloorColor(floorColorRef.current, initialBackground)
     scene.background = new THREE.Color(initialBackground)
     scene.fog = new THREE.FogExp2(initialBackground, FOG_DENSITY)
 
@@ -345,7 +355,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(120, 120),
       new THREE.MeshStandardMaterial({
-        color: floorSurfaceColor(initialBackground),
+        color: initialFloor,
         roughness: 0.84,
         metalness: 0.1,
       }),
@@ -659,8 +669,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       rebuildEdges()
     }
 
-    const applyBackground = (color: string) => {
-      const next = sceneBackgroundColor(color)
+    const applyBackground = (walls: string, floorValue: string) => {
+      const next = sceneBackgroundColor(walls)
+      const nextFloor = sceneFloorColor(floorValue, next)
       if (scene.background instanceof THREE.Color) {
         scene.background.set(next)
       } else {
@@ -670,7 +681,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         scene.fog.color.set(next)
       }
       if (floor.material instanceof THREE.MeshStandardMaterial) {
-        floor.material.color.copy(floorSurfaceColor(next))
+        floor.material.color.set(nextFloor)
       }
     }
 
@@ -1286,8 +1297,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   }, [trafficMode])
 
   useEffect(() => {
-    applyBackgroundRef.current?.(backgroundColor)
-  }, [backgroundColor])
+    applyBackgroundRef.current?.(backgroundColor, floorColor)
+  }, [backgroundColor, floorColor])
 
   useEffect(() => {
     const apply = () => applyStoredCameraRef.current?.()

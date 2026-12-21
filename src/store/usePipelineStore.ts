@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 import { clonePreset, getPresetById, OBSERVABILITY_PRESET } from '../data/presets'
 import {
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_FLOOR_COLOR,
   DEFAULT_EDITOR_WIDTH,
   DEFAULT_LABEL_COLOR,
   DEFAULT_LABEL_FONT_SIZE,
@@ -28,6 +29,7 @@ import {
 } from '../lib/groupLabels'
 import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
 import { DEFAULT_THEME } from '../lib/theme'
+import { derivedFloorHex } from '../lib/threeScene'
 import { normalizeEdge, normalizeEdges } from '../lib/links'
 import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode } from '../lib/validation'
 import type {
@@ -48,6 +50,7 @@ interface PipelineState {
   edges: EdgeConfig[]
   groupLabels: GroupLabel[]
   backgroundColor: string
+  floorColor: string
   labelColor: string
   labelFontSize: number
   themeWindow: string
@@ -83,6 +86,7 @@ interface PipelineState {
   toggleAlert: () => void
   toggleAutoRotate: () => void
   setBackgroundColor: (color: string) => void
+  setFloorColor: (color: string) => void
   setLabelColor: (color: string) => void
   setLabelFontSize: (size: number) => void
   setThemeWindow: (color: string) => void
@@ -140,6 +144,11 @@ function readOptionalString(value: unknown, key: string): string | null | undefi
 function readBackgroundColor(value: unknown): string | null {
   if (typeof value !== 'object' || value === null || !('backgroundColor' in value)) return null
   return isHexColor(value.backgroundColor) ? value.backgroundColor : null
+}
+
+function readFloorColor(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || !('floorColor' in value)) return null
+  return isHexColor(value.floorColor) ? value.floorColor : null
 }
 
 function readLabelColor(value: unknown): string | null {
@@ -226,6 +235,7 @@ function sceneFromSnapshot(
   snapshot: PipelineSnapshot,
   current: {
     backgroundColor: string
+    floorColor: string
     labelColor: string
     labelFontSize: number
     themeWindow: string
@@ -247,6 +257,9 @@ function sceneFromSnapshot(
   const cameraView = snapshot.cameraView ? clampCameraView(snapshot.cameraView) : current.cameraView
   return {
     backgroundColor: snapshot.backgroundColor ?? current.backgroundColor,
+    floorColor:
+      snapshot.floorColor ??
+      (snapshot.backgroundColor ? derivedFloorHex(snapshot.backgroundColor) : current.floorColor),
     labelColor: snapshot.labelColor ?? current.labelColor,
     labelFontSize:
       snapshot.labelFontSize === undefined ? current.labelFontSize : clampLabelFontSize(snapshot.labelFontSize),
@@ -318,6 +331,7 @@ export const usePipelineStore = create<PipelineState>()(
         edges: initial.edges,
         groupLabels: [],
         backgroundColor: DEFAULT_BACKGROUND_COLOR,
+        floorColor: DEFAULT_FLOOR_COLOR,
         labelColor: DEFAULT_LABEL_COLOR,
         labelFontSize: DEFAULT_LABEL_FONT_SIZE,
         themeWindow: DEFAULT_THEME.window,
@@ -375,6 +389,7 @@ export const usePipelineStore = create<PipelineState>()(
         toggleAlert: () => set({ alertActive: !get().alertActive }),
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
+        setFloorColor: (color) => set({ floorColor: color }),
         setLabelColor: (color) => set({ labelColor: color }),
         setLabelFontSize: (size) => set({ labelFontSize: clampLabelFontSize(size) }),
         setThemeWindow: (color) => set({ themeWindow: color }),
@@ -644,6 +659,7 @@ export const usePipelineStore = create<PipelineState>()(
             edges: cloned.edges,
             groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
+            floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             labelFontSize: DEFAULT_LABEL_FONT_SIZE,
             themeWindow: DEFAULT_THEME.window,
@@ -676,6 +692,7 @@ export const usePipelineStore = create<PipelineState>()(
             edges: cloned.edges,
             groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
+            floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             labelFontSize: DEFAULT_LABEL_FONT_SIZE,
             themeWindow: DEFAULT_THEME.window,
@@ -747,6 +764,7 @@ export const usePipelineStore = create<PipelineState>()(
           return {
             ...snapshotOf(state.nodes, state.edges, state.groupLabels),
             backgroundColor: state.backgroundColor,
+            floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
             labelColor: state.labelColor,
             labelFontSize: clampLabelFontSize(state.labelFontSize),
             themeWindow: state.themeWindow,
@@ -772,6 +790,7 @@ export const usePipelineStore = create<PipelineState>()(
         savedPipelineId: state.savedPipelineId,
         savedPipelineName: state.savedPipelineName,
         backgroundColor: isHexColor(state.backgroundColor) ? state.backgroundColor : DEFAULT_BACKGROUND_COLOR,
+        floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
         labelColor: isHexColor(state.labelColor) ? state.labelColor : DEFAULT_LABEL_COLOR,
         labelFontSize: clampLabelFontSize(state.labelFontSize),
         themeWindow: isHexColor(state.themeWindow) ? state.themeWindow : DEFAULT_THEME.window,
@@ -793,6 +812,7 @@ export const usePipelineStore = create<PipelineState>()(
         const savedPipelineId = readOptionalString(persisted, 'savedPipelineId')
         const savedPipelineName = readOptionalString(persisted, 'savedPipelineName')
         const backgroundColor = readBackgroundColor(persisted) ?? current.backgroundColor
+        const floorColor = readFloorColor(persisted) ?? derivedFloorHex(backgroundColor)
         const labelColor = readLabelColor(persisted) ?? current.labelColor
         const labelFontSize = readLabelFontSize(persisted) ?? current.labelFontSize
         const themeWindow = readThemeColor(persisted, 'themeWindow') ?? current.themeWindow
@@ -820,6 +840,7 @@ export const usePipelineStore = create<PipelineState>()(
           savedPipelineId: savedPipelineId === undefined ? current.savedPipelineId : savedPipelineId,
           savedPipelineName: savedPipelineName === undefined ? current.savedPipelineName : savedPipelineName,
           backgroundColor,
+          floorColor,
           labelColor,
           labelFontSize,
           themeWindow,

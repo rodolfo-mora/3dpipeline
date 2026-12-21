@@ -1,5 +1,6 @@
 export const STORAGE_KEY = 'pipeline-3d-visualizer-ref-2'
 export const DEFAULT_BACKGROUND_COLOR = '#070c0e'
+export const DEFAULT_FLOOR_COLOR = '#38484e'
 export const DEFAULT_LABEL_COLOR = '#EDE6D9'
 export const DEFAULT_LABEL_FONT_SIZE = 10
 export const MIN_LABEL_FONT_SIZE = 8

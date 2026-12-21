@@ -34,16 +34,16 @@ The image builds the Vite app and serves it with the SQLite API. Saved pipelines
 - **Multi-select** by dragging a box over empty space, or with Shift-click / Command-click in the scene or editor list. Drag any selected node to move the whole group. **Snap height** sets every selected node to the same height.
 - **Move nodes** by clicking and dragging them in the 3D scene.
 - **Stop spin** pauses camera auto-rotation and node idle rotation. **Start spin** resumes them. The **Spin** slider sets how fast that rotation runs.
-- **Edit Mode** opens a tabbed editor. **Scene** sets the background, node label color, node label size, and the window theme. **Window**, **Panels**, and **Accent** recolor the toolbar, editor, and frame around the scene. Theme presets include Teal, Slate, Ink, Light, Tron, and 80 Synth. Tron sets a near-black scene background and light cyan labels. 80 Synth sets a deep purple scene background and pale pink labels. **Nodes** adds nodes and edits the selected node. **Vectors** links nodes and edits the selected vector, including line width, solid or dotted lines, and packet size and shape. **Labels** creates and tags labels. Updating a node color also recolors the vectors connected to that node. Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. **More colors** opens the full palette. Drag the left edge of the editor to resize it.
+- **Edit Mode** opens a tabbed editor. **Scene** sets the background wall color, floor color, node label color, node label size, and the window theme. Each of those groups can be collapsed. **Window**, **Panels**, and **Accent** recolor the toolbar, editor, and frame around the scene. Theme presets include Teal, Slate, Ink, Light, Tron, and 80 Synth. Tron sets a near-black scene background and light cyan labels. 80 Synth sets a deep purple scene background and pale pink labels. **Nodes** adds nodes and edits the selected node. **Vectors** links nodes and edits the selected vector, including line width, solid or dotted lines, and packet size and shape. **Labels** creates and tags labels. Updating a node color also recolors the vectors connected to that node. Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. **More colors** opens the full palette. Drag the left edge of the editor to resize it.
 - **Node type** and **Quantity** create that many nodes of one kind. For example, VictoriaMetrics with quantity 4 shows four VictoriaMetrics nodes and copies the original connections.
 - **Labels** can be created on their own and dragged anywhere in the scene. Each label has its own font color and font size, separate from the node label color and size. Tagging nodes is optional if you also want the label to mark a group.
 - **Normal Traffic / High Load Spike** adds more packets on each vector and also changes packet speed, node rotation, ring pulse, and the EPS counter.
 - **Trigger Alert / Resolve Alert** pulses red rings on alert-enabled nodes.
 - **Signal pills** filter the scene by edge tag. **Reset** restores every signal.
 - **File** holds Import, Export, Record 5s, and Reset. **Record 5s** captures the live canvas and downloads `pipeline-3d.webm`.
-- **Topologies** opens the saved-graph panel. Type a name, then **Save**. **Save as new** stores another copy, including the scene background, label color, label size, window theme, labels, camera view, spin speed, traffic, alerts, spin on/off, and signal filter. Click a saved name to load it. Use **Delete** on a saved row, or **Delete** beside Save for the open topology, then confirm. Preset graphs are listed as buttons in the same panel.
+- **Topologies** opens the saved-graph panel. Type a name, then **Save**. **Save as new** stores another copy, including the background wall color, floor color, label color, label size, window theme, labels, camera view, spin speed, traffic, alerts, spin on/off, and signal filter. Click a saved name to load it. Use **Delete** on a saved row, or **Delete** beside Save for the open topology, then confirm. Preset graphs are listed as buttons in the same panel.
 
-The current topology, scene background color, label text color, label size, window theme, editor width, spin speed, camera view, and session controls (edit mode, traffic, alerts, spin on/off, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in the SQLite database at `data/pipelines.db`. Reset restores the default view and controls along with the Observability Pipeline.
+The current topology, background wall color, floor color, label text color, label size, window theme, editor width, spin speed, camera view, and session controls (edit mode, traffic, alerts, spin on/off, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in the SQLite database at `data/pipelines.db`. Reset restores the default view and controls along with the Observability Pipeline.
 
 ## Customize or export presets as JSON
 
@@ -54,6 +54,7 @@ The current topology, scene background color, label text color, label size, wind
 ```json
 {
   "backgroundColor": "#070c0e",
+  "floorColor": "#38484e",
   "labelColor": "#EDE6D9",
   "spinSpeed": 1,
   "cameraView": { "theta": 0.1, "phi": 1.02, "radius": 21.2 },

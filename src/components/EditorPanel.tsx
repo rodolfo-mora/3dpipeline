@@ -1,5 +1,5 @@
-import { Plus, Trash2, Undo2, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ChevronDown, Plus, Trash2, Undo2, X } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   MAX_LABEL_FONT_SIZE,
   MAX_LINE_WIDTH,
@@ -10,6 +10,7 @@ import {
 } from '../lib/constants'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { THEME_PRESETS } from '../lib/theme'
+import { derivedFloorHex } from '../lib/threeScene'
 import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfType, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { SnapHeightControl } from './SnapHeightControl'
@@ -41,6 +42,36 @@ type EditorTab = (typeof EDITOR_TABS)[number]['id']
 
 function FieldLabel({ children }: { children: string }) {
   return <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">{children}</label>
+}
+
+function CollapsibleSection({
+  title,
+  children,
+  className = 'space-y-2',
+}: {
+  title: string
+  children: ReactNode
+  className?: string
+}) {
+  const [open, setOpen] = useState(true)
+
+  return (
+    <section className="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">{title}</span>
+        <ChevronDown
+          size={14}
+          className={`shrink-0 text-[var(--theme-muted)] transition-transform ${open ? '' : '-rotate-90'}`}
+        />
+      </button>
+      {open && <div className={`mt-2 ${className}`}>{children}</div>}
+    </section>
+  )
 }
 
 function ColorField({
@@ -185,6 +216,7 @@ export function EditorPanel() {
   const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
   const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
+  const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
   const themeWindow = usePipelineStore((state) => state.themeWindow)
@@ -207,6 +239,7 @@ export function EditorPanel() {
   const selectEdge = usePipelineStore((state) => state.selectEdge)
   const setEditMode = usePipelineStore((state) => state.setEditMode)
   const setBackgroundColor = usePipelineStore((state) => state.setBackgroundColor)
+  const setFloorColor = usePipelineStore((state) => state.setFloorColor)
   const setLabelColor = usePipelineStore((state) => state.setLabelColor)
   const setLabelFontSize = usePipelineStore((state) => state.setLabelFontSize)
   const setThemeWindow = usePipelineStore((state) => state.setThemeWindow)
@@ -293,18 +326,19 @@ export function EditorPanel() {
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
         {tab === 'scene' && (
           <>
-            <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-              <FieldLabel>Background</FieldLabel>
+            <CollapsibleSection title="Background walls">
               <ColorField value={backgroundColor} onChange={setBackgroundColor} />
-            </section>
+            </CollapsibleSection>
 
-            <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-              <FieldLabel>Node label color</FieldLabel>
+            <CollapsibleSection title="Floor">
+              <ColorField value={floorColor} onChange={setFloorColor} />
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Node label color">
               <ColorField value={labelColor} onChange={setLabelColor} />
-            </section>
+            </CollapsibleSection>
 
-            <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-              <FieldLabel>Theme</FieldLabel>
+            <CollapsibleSection title="Theme" className="space-y-3">
               <div className="flex flex-wrap gap-1.5">
                 {THEME_PRESETS.map((preset) => {
                   const active =
@@ -321,6 +355,7 @@ export function EditorPanel() {
                         setThemeAccent(preset.theme.accent)
                         if (preset.scene) {
                           setBackgroundColor(preset.scene.background)
+                          setFloorColor(derivedFloorHex(preset.scene.background))
                           setLabelColor(preset.scene.label)
                         }
                       }}
@@ -347,10 +382,9 @@ export function EditorPanel() {
                 <FieldLabel>Accent</FieldLabel>
                 <ColorField value={themeAccent} onChange={setThemeAccent} />
               </div>
-            </section>
+            </CollapsibleSection>
 
-            <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-              <FieldLabel>Node label size</FieldLabel>
+            <CollapsibleSection title="Node label size">
               <div className="flex items-center gap-2">
                 <input
                   type="range"
@@ -373,7 +407,7 @@ export function EditorPanel() {
                   aria-label="Node label size in pixels"
                 />
               </div>
-            </section>
+            </CollapsibleSection>
           </>
         )}
 
