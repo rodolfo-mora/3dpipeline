@@ -33,7 +33,7 @@ The image builds the Vite app and serves the static files with nginx. Stop it wi
 - **Orbit** the 3D scene by dragging empty space. Scroll or pinch to zoom. Click a node to inspect it and open the editor.
 - **Move nodes** by clicking and dragging them in the 3D scene.
 - **Stop spin** pauses camera auto-rotation and node idle rotation. **Start spin** resumes them. The **Spin** slider sets how fast that rotation runs.
-- **Edit Mode** adds, removes, and restyles nodes and vectors: labels, colors, shapes, icons, curve offsets, packet speed, signal tags, and flow direction (`forward`, `backward`, `bidirectional`). Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. The same panel also sets the scene background color.
+- **Edit Mode** adds, removes, and restyles nodes and vectors: labels, colors, shapes, curve offsets, packet speed, signal tags, and flow direction (`forward`, `backward`, `bidirectional`). Updating a node color also recolors the vectors connected to that node. Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. The same panel also sets the scene background color.
 - **Normal Traffic / High Load Spike** changes packet speed, node rotation, ring pulse, and the EPS counter.
 - **Trigger Alert / Resolve Alert** pulses red rings on alert-enabled nodes.
 - **Signal pills** filter the scene by edge tag. **Reset** restores every signal.
@@ -57,7 +57,6 @@ The current topology, scene background color, and spin speed are saved to `local
       "subtitle": "Ingest & fan-out",
       "color": "#f59e0b",
       "shape": "octahedron",
-      "icon": "activity",
       "position": [-3.6, 0.35, 0],
       "hasPulseRing": true
     }

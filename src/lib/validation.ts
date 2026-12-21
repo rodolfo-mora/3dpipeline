@@ -53,7 +53,7 @@ export function isNodeConfig(value: unknown): value is NodeConfig {
     typeof value.subtitle === 'string' &&
     isHexColor(value.color) &&
     isNodeShape(value.shape) &&
-    isNodeIcon(value.icon) &&
+    (value.icon === undefined || isNodeIcon(value.icon)) &&
     isVec3(value.position) &&
     (value.hasPulseRing === undefined || typeof value.hasPulseRing === 'boolean') &&
     (value.hasAlertRing === undefined || typeof value.hasAlertRing === 'boolean')

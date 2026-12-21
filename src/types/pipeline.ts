@@ -71,7 +71,7 @@ export interface NodeConfig {
   subtitle: string
   color: string
   shape: NodeShape
-  icon: NodeIcon
+  icon?: NodeIcon
   position: Vec3
   hasPulseRing?: boolean
   hasAlertRing?: boolean

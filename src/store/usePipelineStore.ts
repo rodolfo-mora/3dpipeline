@@ -105,17 +105,20 @@ function defaultNode(index: number): NodeConfig {
     subtitle: 'Custom service',
     color: '#69BFE0',
     shape: 'box',
-    icon: 'box',
     position: [Math.cos(angle) * 4, 0.2, Math.sin(angle) * 4],
   }
 }
 
-function defaultEdge(source: string, target: string): EdgeConfig {
+function colorsMatch(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
+}
+
+function defaultEdge(source: string, target: string, color: string): EdgeConfig {
   return {
     id: createId('edge'),
     source,
     target,
-    color: '#69BFE0',
+    color,
     responseColor: DEFAULT_RESPONSE_COLOR,
     curveOffset: [0, 1.2, 0] satisfies Vec3,
     packetSpeed: 0.35,
@@ -201,8 +204,28 @@ export const usePipelineStore = create<PipelineState>()(
         },
 
         updateNode: (id, patch) => {
+          const previous = get().nodes.find((node) => node.id === id)
+          const nextColor = patch.color
+          const colorChanged =
+            previous !== undefined &&
+            typeof nextColor === 'string' &&
+            !colorsMatch(nextColor, previous.color)
+
           set({
             nodes: get().nodes.map((node) => (node.id === id ? { ...node, ...patch, id } : node)),
+            edges: colorChanged
+              ? get().edges.map((edge) => {
+                  if (edge.source !== id && edge.target !== id) return edge
+                  return {
+                    ...edge,
+                    color: nextColor,
+                    responseColor:
+                      edge.responseColor && previous && colorsMatch(edge.responseColor, previous.color)
+                        ? nextColor
+                        : edge.responseColor,
+                  }
+                })
+              : get().edges,
             presetId: 'custom',
           })
         },
@@ -232,7 +255,8 @@ export const usePipelineStore = create<PipelineState>()(
             return
           }
           pushHistory()
-          const edge = defaultEdge(source, target)
+          const sourceColor = get().nodes.find((node) => node.id === source)?.color ?? '#69BFE0'
+          const edge = defaultEdge(source, target, sourceColor)
           set({
             edges: [...get().edges, edge],
             selectedEdgeId: edge.id,

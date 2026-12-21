@@ -1,17 +1,14 @@
 import { Plus, Trash2, Undo2, X } from 'lucide-react'
-import { ICON_LABELS, ICON_MAP } from '../lib/icons'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   COLOR_PALETTE,
   COLOR_SWATCHES,
   DEFAULT_RESPONSE_COLOR,
   FLOW_DIRECTIONS,
-  NODE_ICONS,
   NODE_SHAPES,
   type EdgeConfig,
   type FlowDirection,
   type NodeConfig,
-  type NodeIcon,
   type NodeShape,
   type Vec3,
 } from '../types/pipeline'
@@ -278,12 +275,11 @@ function NodeEditor({
   onChange: (patch: Partial<NodeConfig>) => void
   onRemove: () => void
 }) {
-  const Icon = ICON_MAP[node.icon]
   return (
     <section className="space-y-3 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <Icon size={14} style={{ color: node.color }} />
+          <span className="h-3 w-3 rounded-full" style={{ background: node.color }} />
           <span className="text-sm font-medium text-zinc-100">Edit node</span>
         </div>
         <button type="button" onClick={onRemove} className="rounded-md p-1 text-red-400 hover:bg-red-500/10">
@@ -320,20 +316,6 @@ function NodeEditor({
           {NODE_SHAPES.map((shape) => (
             <option key={shape} value={shape}>
               {shape}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div>
-        <FieldLabel>Icon</FieldLabel>
-        <select
-          value={node.icon}
-          onChange={(event) => onChange({ icon: event.target.value as NodeIcon })}
-          className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none"
-        >
-          {NODE_ICONS.map((icon) => (
-            <option key={icon} value={icon}>
-              {ICON_LABELS[icon]}
             </option>
           ))}
         </select>

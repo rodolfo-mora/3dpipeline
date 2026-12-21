@@ -3,7 +3,6 @@ import { ControlBar } from './components/ControlBar'
 import { EditorPanel } from './components/EditorPanel'
 import { PipelineScene3D, type PipelineSceneHandle } from './components/PipelineScene3D'
 import { SignalLegend } from './components/SignalLegend'
-import { ICON_MAP } from './lib/icons'
 import { usePipelineStore } from './store/usePipelineStore'
 
 export default function App() {
@@ -53,14 +52,9 @@ export default function App() {
               <div className="absolute bottom-3 left-3 z-20 w-[min(92vw,260px)] rounded-[6px] border border-[#3a5558] bg-[rgba(10,18,20,0.94)] p-2.5">
                 <div className="flex items-start gap-2">
                   <span
-                    className="mt-0.5 flex h-6 w-6 items-center justify-center"
-                    style={{ color: selectedNode.color }}
-                  >
-                    {(() => {
-                      const Icon = ICON_MAP[selectedNode.icon]
-                      return <Icon size={14} />
-                    })()}
-                  </span>
+                    className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ background: selectedNode.color }}
+                  />
                   <div className="min-w-0">
                     <div className="truncate font-mono text-[11px] font-medium text-[#EDE6D9]">{selectedNode.label}</div>
                     <div className="truncate font-mono text-[10px] text-[#8aa0a6]">{selectedNode.subtitle}</div>
