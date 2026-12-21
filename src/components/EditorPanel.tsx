@@ -138,6 +138,7 @@ export function EditorPanel() {
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
   const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
+  const labelColor = usePipelineStore((state) => state.labelColor)
   const addNode = usePipelineStore((state) => state.addNode)
   const updateNode = usePipelineStore((state) => state.updateNode)
   const removeNode = usePipelineStore((state) => state.removeNode)
@@ -148,6 +149,7 @@ export function EditorPanel() {
   const selectEdge = usePipelineStore((state) => state.selectEdge)
   const setEditMode = usePipelineStore((state) => state.setEditMode)
   const setBackgroundColor = usePipelineStore((state) => state.setBackgroundColor)
+  const setLabelColor = usePipelineStore((state) => state.setLabelColor)
   const undo = usePipelineStore((state) => state.undo)
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
@@ -184,6 +186,11 @@ export function EditorPanel() {
         <section className="space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
           <FieldLabel>Background</FieldLabel>
           <ColorField value={backgroundColor} onChange={setBackgroundColor} />
+        </section>
+
+        <section className="space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
+          <FieldLabel>Label color</FieldLabel>
+          <ColorField value={labelColor} onChange={setLabelColor} />
         </section>
 
         <section>

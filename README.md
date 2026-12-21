@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open the URL Vite prints (usually `http://localhost:5173`).
+This starts the Vite app and the SQLite pipeline API. Open [http://127.0.0.1:5173](http://127.0.0.1:5173).
 
 Production build:
 
@@ -26,20 +26,21 @@ docker compose up --build
 
 Then open [http://localhost:8080](http://localhost:8080).
 
-The image builds the Vite app and serves the static files with nginx. Stop it with `docker compose down`.
+The image builds the Vite app and serves it with the SQLite API. Saved pipelines persist in the `pipeline-data` volume. Stop it with `docker compose down`.
 
 ## Using the app
 
 - **Orbit** the 3D scene by dragging empty space. Scroll or pinch to zoom. Click a node to inspect it and open the editor.
 - **Move nodes** by clicking and dragging them in the 3D scene.
 - **Stop spin** pauses camera auto-rotation and node idle rotation. **Start spin** resumes them. The **Spin** slider sets how fast that rotation runs.
-- **Edit Mode** adds, removes, and restyles nodes and vectors: labels, colors, shapes, curve offsets, packet speed, signal tags, and flow direction (`forward`, `backward`, `bidirectional`). Updating a node color also recolors the vectors connected to that node. Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. The same panel also sets the scene background color.
+- **Edit Mode** adds, removes, and restyles nodes and vectors: labels, colors, shapes, curve offsets, packet speed, signal tags, and flow direction (`forward`, `backward`, `bidirectional`). Updating a node color also recolors the vectors connected to that node. Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. The same panel also sets the scene background color and label text color. Drag the left edge of the editor to resize it.
 - **Normal Traffic / High Load Spike** changes packet speed, node rotation, ring pulse, and the EPS counter.
 - **Trigger Alert / Resolve Alert** pulses red rings on alert-enabled nodes.
 - **Signal pills** filter the scene by edge tag. **Reset** restores every signal.
 - **Record 5s** captures the live canvas and downloads `pipeline-3d.webm`.
+- **Save** stores the current pipeline in SQLite. **Save as** creates another named copy. **Load saved pipeline** restores a saved graph, and **Delete** removes the loaded saved pipeline.
 
-The current topology, scene background color, and spin speed are saved to `localStorage` automatically.
+The current topology, scene background color, label text color, editor width, spin speed, camera view, and session controls (edit mode, traffic, alerts, spin on/off, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in the SQLite database at `data/pipelines.db`. Reset restores the default view and controls along with the Observability Pipeline.
 
 ## Customize or export presets as JSON
 
@@ -50,6 +51,7 @@ The current topology, scene background color, and spin speed are saved to `local
 ```json
 {
   "backgroundColor": "#070c0e",
+  "labelColor": "#EDE6D9",
   "nodes": [
     {
       "id": "otel",
@@ -82,4 +84,4 @@ Built-in presets live in `src/data/presets.ts`. Duplicate a preset object there 
 
 ## Stack
 
-React, TypeScript, Vite, Tailwind CSS, Three.js, Zustand, lucide-react.
+React, TypeScript, Vite, Tailwind CSS, Three.js, Zustand, lucide-react, Node.js, SQLite.

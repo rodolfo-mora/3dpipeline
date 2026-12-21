@@ -7,12 +7,22 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Save,
+  Trash2,
   Video,
 } from 'lucide-react'
-import { useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
 import { PRESETS } from '../data/presets'
 import { useEpsCounter } from '../hooks/useEpsCounter'
 import { MAX_SPIN_SPEED, MIN_SPIN_SPEED } from '../lib/constants'
+import {
+  createSavedPipeline,
+  deleteSavedPipeline,
+  getSavedPipeline,
+  listSavedPipelines,
+  updateSavedPipeline,
+  type SavedPipelineSummary,
+} from '../lib/pipelineApi'
 import { parsePipelineJson } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import type { PipelineSceneHandle } from './PipelineScene3D'
@@ -27,12 +37,16 @@ const idleButton =
 export function ControlBar({ sceneRef }: ControlBarProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [recording, setRecording] = useState(false)
+  const [savedPipelines, setSavedPipelines] = useState<SavedPipelineSummary[]>([])
+  const [saving, setSaving] = useState(false)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
   const editMode = usePipelineStore((state) => state.editMode)
   const presetId = usePipelineStore((state) => state.presetId)
+  const savedPipelineId = usePipelineStore((state) => state.savedPipelineId)
+  const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
   const toggleEditMode = usePipelineStore((state) => state.toggleEditMode)
   const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
@@ -41,9 +55,36 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const loadPreset = usePipelineStore((state) => state.loadPreset)
   const resetToPreset = usePipelineStore((state) => state.resetToPreset)
   const importSnapshot = usePipelineStore((state) => state.importSnapshot)
+  const loadSavedPipeline = usePipelineStore((state) => state.loadSavedPipeline)
+  const setSavedPipeline = usePipelineStore((state) => state.setSavedPipeline)
   const exportSnapshot = usePipelineStore((state) => state.exportSnapshot)
   const setToast = usePipelineStore((state) => state.setToast)
   const eps = useEpsCounter(trafficMode, alertActive)
+
+  const refreshSavedPipelines = async () => {
+    try {
+      setSavedPipelines(await listSavedPipelines())
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load saved pipelines.'
+      setToast(message)
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    void listSavedPipelines()
+      .then((pipelines) => {
+        if (!cancelled) setSavedPipelines(pipelines)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        const message = error instanceof Error ? error.message : 'Could not load saved pipelines.'
+        setToast(message)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [setToast])
 
   const exportJson = () => {
     const snapshot = exportSnapshot()
@@ -66,6 +107,62 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
       importSnapshot(parsePipelineJson(text))
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not import JSON.'
+      setToast(message)
+    }
+  }
+
+  const savePipeline = async (asNew: boolean) => {
+    if (saving) return
+    const snapshot = exportSnapshot()
+    try {
+      setSaving(true)
+      if (!asNew && savedPipelineId && savedPipelineName) {
+        const saved = await updateSavedPipeline(savedPipelineId, savedPipelineName, snapshot)
+        setSavedPipeline(saved.id, saved.name)
+        await refreshSavedPipelines()
+        setToast(`Saved ${saved.name}.`)
+        return
+      }
+
+      const suggested = savedPipelineName ?? 'My pipeline'
+      const name = window.prompt('Save pipeline as', suggested)?.trim()
+      if (!name) return
+      const saved = await createSavedPipeline(name, snapshot)
+      setSavedPipeline(saved.id, saved.name)
+      await refreshSavedPipelines()
+      setToast(`Saved ${saved.name}.`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not save pipeline.'
+      setToast(message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const loadPipeline = async (id: string) => {
+    if (!id) return
+    try {
+      const saved = await getSavedPipeline(id)
+      loadSavedPipeline(saved.id, saved.name, saved.snapshot)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load pipeline.'
+      setToast(message)
+    }
+  }
+
+  const removePipeline = async () => {
+    if (!savedPipelineId || !savedPipelineName) {
+      setToast('Load a saved pipeline before deleting it.')
+      return
+    }
+    if (!window.confirm(`Delete saved pipeline "${savedPipelineName}"?`)) return
+    try {
+      await deleteSavedPipeline(savedPipelineId)
+      setSavedPipeline(null, null)
+      await refreshSavedPipelines()
+      setToast(`Deleted ${savedPipelineName}.`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not delete pipeline.'
       setToast(message)
     }
   }
@@ -179,6 +276,53 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
             ))}
             <option value="custom">Custom topology</option>
           </select>
+          <select
+            value={savedPipelineId ?? ''}
+            onChange={(event) => {
+              void loadPipeline(event.target.value)
+            }}
+            className="rounded-[5px] border border-[#3a5558] bg-[#0d181a] px-2 py-1 font-mono text-[10px] text-[#EDE6D9]"
+            aria-label="Load saved pipeline"
+          >
+            <option value="">Load saved pipeline</option>
+            {savedPipelines.map((pipeline) => (
+              <option key={pipeline.id} value={pipeline.id}>
+                {pipeline.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              void savePipeline(false)
+            }}
+            disabled={saving}
+            className={`${idleButton} disabled:opacity-60`}
+          >
+            <Save size={12} />
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void savePipeline(true)
+            }}
+            disabled={saving}
+            className={`${idleButton} disabled:opacity-60`}
+          >
+            Save as
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void removePipeline()
+            }}
+            disabled={!savedPipelineId}
+            className={`${idleButton} disabled:opacity-60`}
+          >
+            <Trash2 size={12} />
+            Delete
+          </button>
           <button type="button" onClick={() => fileRef.current?.click()} className={idleButton}>
             <FolderOpen size={12} />
             Import

@@ -93,6 +93,7 @@ export interface PipelineSnapshot {
   nodes: NodeConfig[]
   edges: EdgeConfig[]
   backgroundColor?: string
+  labelColor?: string
 }
 
 export interface PipelinePreset {
@@ -104,6 +105,12 @@ export interface PipelinePreset {
 }
 
 export type TrafficMode = 'normal' | 'high'
+
+export interface CameraView {
+  theta: number
+  phi: number
+  radius: number
+}
 
 export const COLOR_PALETTE = [
   '#E9BC67',

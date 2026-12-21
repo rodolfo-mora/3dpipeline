@@ -2,12 +2,14 @@ import {
   FLOW_DIRECTIONS,
   NODE_ICONS,
   NODE_SHAPES,
+  type CameraView,
   type EdgeConfig,
   type FlowDirection,
   type NodeConfig,
   type NodeIcon,
   type NodeShape,
   type PipelineSnapshot,
+  type TrafficMode,
   type Vec3,
 } from '../types/pipeline'
 
@@ -21,6 +23,19 @@ function isFiniteNumber(value: unknown): value is number {
 
 export function isHexColor(value: unknown): value is string {
   return typeof value === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value)
+}
+
+export function isCameraView(value: unknown): value is CameraView {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.theta) &&
+    isFiniteNumber(value.phi) &&
+    isFiniteNumber(value.radius)
+  )
+}
+
+export function isTrafficMode(value: unknown): value is TrafficMode {
+  return value === 'normal' || value === 'high'
 }
 
 export function isVec3(value: unknown): value is Vec3 {
@@ -80,6 +95,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (!Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false
   if (!value.nodes.every(isNodeConfig) || !value.edges.every(isEdgeConfig)) return false
   if (value.backgroundColor !== undefined && !isHexColor(value.backgroundColor)) return false
+  if (value.labelColor !== undefined && !isHexColor(value.labelColor)) return false
 
   const ids = new Set(value.nodes.map((node) => node.id))
   return value.edges.every((edge) => ids.has(edge.source) && ids.has(edge.target))
@@ -92,6 +108,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       nodes: parsed.nodes,
       edges: parsed.edges,
       backgroundColor: parsed.backgroundColor,
+      labelColor: parsed.labelColor,
     }
   }
 

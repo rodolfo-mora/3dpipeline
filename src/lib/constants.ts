@@ -1,8 +1,20 @@
 export const STORAGE_KEY = 'pipeline-3d-visualizer-ref-2'
 export const DEFAULT_BACKGROUND_COLOR = '#070c0e'
+export const DEFAULT_LABEL_COLOR = '#EDE6D9'
+export const DEFAULT_EDITOR_WIDTH = 340
+export const MIN_EDITOR_WIDTH = 260
+export const MAX_EDITOR_WIDTH = 640
 export const DEFAULT_SPIN_SPEED = 1
 export const MIN_SPIN_SPEED = 0.25
 export const MAX_SPIN_SPEED = 3
+export const DEFAULT_CAMERA_THETA = 0.1
+export const DEFAULT_CAMERA_PHI = 1.02
+export const DEFAULT_CAMERA_RADIUS = 21.2
+export const MOBILE_CAMERA_RADIUS = 24.5
+export const MIN_CAMERA_PHI = 0.22
+export const MAX_CAMERA_PHI = Math.PI / 2 - 0.08
+export const MIN_CAMERA_RADIUS = 8
+export const MAX_CAMERA_RADIUS = 36
 export const FOG_DENSITY = 0.022
 export const GRID_Y = -0.7
 export const MIN_NODE_Y = GRID_Y + 0.64
@@ -19,6 +31,36 @@ export function clampNodePosition(position: [number, number, number]): [number, 
 export function clampSpinSpeed(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_SPIN_SPEED
   return Math.min(MAX_SPIN_SPEED, Math.max(MIN_SPIN_SPEED, value))
+}
+
+export function clampEditorWidth(value: number, viewportWidth = MAX_EDITOR_WIDTH + 160): number {
+  if (!Number.isFinite(value)) return DEFAULT_EDITOR_WIDTH
+  const maxWidth = Math.max(MIN_EDITOR_WIDTH, Math.min(MAX_EDITOR_WIDTH, viewportWidth - 160))
+  return Math.min(maxWidth, Math.max(MIN_EDITOR_WIDTH, Math.round(value)))
+}
+
+export function defaultCameraView(width = 1200): { theta: number; phi: number; radius: number } {
+  return {
+    theta: DEFAULT_CAMERA_THETA,
+    phi: DEFAULT_CAMERA_PHI,
+    radius: width < 700 ? MOBILE_CAMERA_RADIUS : DEFAULT_CAMERA_RADIUS,
+  }
+}
+
+export function clampCameraView(view: { theta: number; phi: number; radius: number }): {
+  theta: number
+  phi: number
+  radius: number
+} {
+  return {
+    theta: Number.isFinite(view.theta) ? view.theta : DEFAULT_CAMERA_THETA,
+    phi: Number.isFinite(view.phi)
+      ? Math.min(MAX_CAMERA_PHI, Math.max(MIN_CAMERA_PHI, view.phi))
+      : DEFAULT_CAMERA_PHI,
+    radius: Number.isFinite(view.radius)
+      ? Math.min(MAX_CAMERA_RADIUS, Math.max(MIN_CAMERA_RADIUS, view.radius))
+      : DEFAULT_CAMERA_RADIUS,
+  }
 }
 export const NORMAL_EPS = 14280
 export const HIGH_EPS = 42800

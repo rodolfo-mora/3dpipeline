@@ -3,14 +3,19 @@ import { persist } from 'zustand/middleware'
 import { clonePreset, getPresetById, OBSERVABILITY_PRESET } from '../data/presets'
 import {
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_EDITOR_WIDTH,
+  DEFAULT_LABEL_COLOR,
   DEFAULT_SPIN_SPEED,
   STORAGE_KEY,
+  clampCameraView,
+  clampEditorWidth,
   clampNodePosition,
   clampSpinSpeed,
 } from '../lib/constants'
 import { createId } from '../lib/ids'
-import { isHexColor, isPipelineSnapshot } from '../lib/validation'
+import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode } from '../lib/validation'
 import type {
+  CameraView,
   EdgeConfig,
   NodeConfig,
   PipelineSnapshot,
@@ -25,11 +30,17 @@ interface PipelineState {
   nodes: NodeConfig[]
   edges: EdgeConfig[]
   backgroundColor: string
+  labelColor: string
   spinSpeed: number
+  cameraView: CameraView | null
+  cameraSyncId: number
   presetId: string
+  savedPipelineId: string | null
+  savedPipelineName: string | null
   selectedNodeId: string | null
   selectedEdgeId: string | null
   editMode: boolean
+  editorWidth: number
   trafficMode: TrafficMode
   alertActive: boolean
   autoRotate: boolean
@@ -40,13 +51,16 @@ interface PipelineState {
   selectEdge: (id: string | null) => void
   setEditMode: (open: boolean) => void
   toggleEditMode: () => void
+  setEditorWidth: (width: number) => void
   setTrafficMode: (mode: TrafficMode) => void
   toggleTrafficMode: () => void
   setAlertActive: (active: boolean) => void
   toggleAlert: () => void
   toggleAutoRotate: () => void
   setBackgroundColor: (color: string) => void
+  setLabelColor: (color: string) => void
   setSpinSpeed: (speed: number) => void
+  setCameraView: (view: CameraView) => void
   setSelectedSignal: (signal: string | null) => void
   setToast: (message: string | null) => void
   addNode: () => void
@@ -61,6 +75,8 @@ interface PipelineState {
   resetToPreset: () => void
   loadPreset: (presetId: string) => void
   importSnapshot: (snapshot: PipelineSnapshot) => void
+  loadSavedPipeline: (id: string, name: string, snapshot: PipelineSnapshot) => void
+  setSavedPipeline: (id: string | null, name: string | null) => void
   exportSnapshot: () => PipelineSnapshot
 }
 
@@ -69,9 +85,28 @@ function readPresetId(value: unknown): string | null {
   return typeof value.presetId === 'string' ? value.presetId : null
 }
 
+function readOptionalString(value: unknown, key: string): string | null | undefined {
+  if (typeof value !== 'object' || value === null || !(key in value)) return undefined
+  const field = (value as Record<string, unknown>)[key]
+  if (field === null) return null
+  return typeof field === 'string' ? field : undefined
+}
+
 function readBackgroundColor(value: unknown): string | null {
   if (typeof value !== 'object' || value === null || !('backgroundColor' in value)) return null
   return isHexColor(value.backgroundColor) ? value.backgroundColor : null
+}
+
+function readLabelColor(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || !('labelColor' in value)) return null
+  return isHexColor(value.labelColor) ? value.labelColor : null
+}
+
+function readEditorWidth(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || !('editorWidth' in value)) return null
+  return typeof value.editorWidth === 'number' && Number.isFinite(value.editorWidth)
+    ? clampEditorWidth(value.editorWidth)
+    : null
 }
 
 function readSpinSpeed(value: unknown): number | null {
@@ -79,6 +114,28 @@ function readSpinSpeed(value: unknown): number | null {
   return typeof value.spinSpeed === 'number' && Number.isFinite(value.spinSpeed)
     ? clampSpinSpeed(value.spinSpeed)
     : null
+}
+
+function readCameraView(value: unknown): CameraView | null {
+  if (typeof value !== 'object' || value === null || !('cameraView' in value)) return null
+  return isCameraView(value.cameraView) ? clampCameraView(value.cameraView) : null
+}
+
+function readBoolean(value: unknown, key: string): boolean | null {
+  if (typeof value !== 'object' || value === null || !(key in value)) return null
+  const field = (value as Record<string, unknown>)[key]
+  return typeof field === 'boolean' ? field : null
+}
+
+function readTrafficMode(value: unknown): TrafficMode | null {
+  if (typeof value !== 'object' || value === null || !('trafficMode' in value)) return null
+  return isTrafficMode(value.trafficMode) ? value.trafficMode : null
+}
+
+function readSelectedSignal(value: unknown): string | null | undefined {
+  if (typeof value !== 'object' || value === null || !('selectedSignal' in value)) return undefined
+  if (value.selectedSignal === null) return null
+  return typeof value.selectedSignal === 'string' ? value.selectedSignal : undefined
 }
 
 function persistedTopology(value: unknown): PipelineSnapshot | null {
@@ -143,11 +200,17 @@ export const usePipelineStore = create<PipelineState>()(
         nodes: initial.nodes,
         edges: initial.edges,
         backgroundColor: DEFAULT_BACKGROUND_COLOR,
+        labelColor: DEFAULT_LABEL_COLOR,
         spinSpeed: DEFAULT_SPIN_SPEED,
+        cameraView: null,
+        cameraSyncId: 0,
         presetId: OBSERVABILITY_PRESET.id,
+        savedPipelineId: null,
+        savedPipelineName: null,
         selectedNodeId: null,
         selectedEdgeId: null,
         editMode: false,
+        editorWidth: DEFAULT_EDITOR_WIDTH,
         trafficMode: 'normal',
         alertActive: false,
         autoRotate: true,
@@ -167,6 +230,7 @@ export const usePipelineStore = create<PipelineState>()(
           }),
         setEditMode: (open) => set({ editMode: open }),
         toggleEditMode: () => set({ editMode: !get().editMode }),
+        setEditorWidth: (width) => set({ editorWidth: clampEditorWidth(width, window.innerWidth) }),
         setTrafficMode: (mode) => set({ trafficMode: mode }),
         toggleTrafficMode: () =>
           set({ trafficMode: get().trafficMode === 'normal' ? 'high' : 'normal' }),
@@ -174,7 +238,9 @@ export const usePipelineStore = create<PipelineState>()(
         toggleAlert: () => set({ alertActive: !get().alertActive }),
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
+        setLabelColor: (color) => set({ labelColor: color }),
         setSpinSpeed: (speed) => set({ spinSpeed: clampSpinSpeed(speed) }),
+        setCameraView: (view) => set({ cameraView: clampCameraView(view) }),
         setSelectedSignal: (signal) => set({ selectedSignal: signal }),
         setToast: (message) => set({ toast: message }),
 
@@ -306,13 +372,20 @@ export const usePipelineStore = create<PipelineState>()(
             nodes: cloned.nodes,
             edges: cloned.edges,
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
+            labelColor: DEFAULT_LABEL_COLOR,
             spinSpeed: DEFAULT_SPIN_SPEED,
+            cameraView: null,
+            cameraSyncId: get().cameraSyncId + 1,
             presetId: OBSERVABILITY_PRESET.id,
+            savedPipelineId: null,
+            savedPipelineName: null,
             selectedNodeId: null,
             selectedEdgeId: null,
             selectedSignal: null,
             alertActive: false,
             trafficMode: 'normal',
+            autoRotate: true,
+            editMode: false,
             toast: 'Restored Observability Pipeline preset.',
           })
         },
@@ -326,11 +399,18 @@ export const usePipelineStore = create<PipelineState>()(
             nodes: cloned.nodes,
             edges: cloned.edges,
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
+            labelColor: DEFAULT_LABEL_COLOR,
             spinSpeed: DEFAULT_SPIN_SPEED,
+            cameraView: null,
+            cameraSyncId: get().cameraSyncId + 1,
             presetId: preset.id,
+            savedPipelineId: null,
+            savedPipelineName: null,
             selectedNodeId: null,
             selectedEdgeId: null,
             selectedSignal: null,
+            autoRotate: true,
+            editMode: false,
             toast: `Loaded ${preset.name}.`,
           })
         },
@@ -344,7 +424,10 @@ export const usePipelineStore = create<PipelineState>()(
             })),
             edges: structuredClone(snapshot.edges),
             backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
+            labelColor: snapshot.labelColor ?? get().labelColor,
             presetId: 'custom',
+            savedPipelineId: null,
+            savedPipelineName: null,
             selectedNodeId: null,
             selectedEdgeId: null,
             selectedSignal: null,
@@ -352,9 +435,32 @@ export const usePipelineStore = create<PipelineState>()(
           })
         },
 
+        loadSavedPipeline: (id, name, snapshot) => {
+          pushHistory()
+          set({
+            nodes: structuredClone(snapshot.nodes).map((node) => ({
+              ...node,
+              position: clampNodePosition(node.position),
+            })),
+            edges: structuredClone(snapshot.edges),
+            backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
+            labelColor: snapshot.labelColor ?? get().labelColor,
+            presetId: 'custom',
+            savedPipelineId: id,
+            savedPipelineName: name,
+            selectedNodeId: null,
+            selectedEdgeId: null,
+            selectedSignal: null,
+            toast: `Loaded ${name}.`,
+          })
+        },
+
+        setSavedPipeline: (id, name) => set({ savedPipelineId: id, savedPipelineName: name }),
+
         exportSnapshot: () => ({
           ...snapshotOf(get().nodes, get().edges),
           backgroundColor: get().backgroundColor,
+          labelColor: get().labelColor,
         }),
       }
     },
@@ -364,15 +470,37 @@ export const usePipelineStore = create<PipelineState>()(
         nodes: state.nodes,
         edges: state.edges,
         presetId: state.presetId,
+        savedPipelineId: state.savedPipelineId,
+        savedPipelineName: state.savedPipelineName,
         backgroundColor: isHexColor(state.backgroundColor) ? state.backgroundColor : DEFAULT_BACKGROUND_COLOR,
+        labelColor: isHexColor(state.labelColor) ? state.labelColor : DEFAULT_LABEL_COLOR,
         spinSpeed: clampSpinSpeed(state.spinSpeed),
+        cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
+        editMode: state.editMode,
+        editorWidth: clampEditorWidth(state.editorWidth),
+        trafficMode: state.trafficMode,
+        alertActive: state.alertActive,
+        autoRotate: state.autoRotate,
+        selectedSignal: state.selectedSignal,
       }),
       merge: (persisted, current) => {
         const topology = persistedTopology(persisted)
         if (!topology) return current
         const presetId = readPresetId(persisted) ?? current.presetId
+        const savedPipelineId = readOptionalString(persisted, 'savedPipelineId')
+        const savedPipelineName = readOptionalString(persisted, 'savedPipelineName')
         const backgroundColor = readBackgroundColor(persisted) ?? current.backgroundColor
+        const labelColor = readLabelColor(persisted) ?? current.labelColor
         const spinSpeed = readSpinSpeed(persisted) ?? current.spinSpeed
+        const cameraView = readCameraView(persisted)
+        const editMode = readBoolean(persisted, 'editMode') ?? current.editMode
+        const editorWidth = readEditorWidth(persisted) ?? current.editorWidth
+        const trafficMode = readTrafficMode(persisted) ?? current.trafficMode
+        const alertActive = readBoolean(persisted, 'alertActive') ?? current.alertActive
+        const autoRotate = readBoolean(persisted, 'autoRotate') ?? current.autoRotate
+        const selectedSignal = readSelectedSignal(persisted)
+        const signalStillPresent =
+          selectedSignal && topology.edges.some((edge) => edge.signalTag === selectedSignal)
         return {
           ...current,
           nodes: topology.nodes.map((node) => ({
@@ -381,8 +509,19 @@ export const usePipelineStore = create<PipelineState>()(
           })),
           edges: topology.edges,
           presetId,
+          savedPipelineId: savedPipelineId === undefined ? current.savedPipelineId : savedPipelineId,
+          savedPipelineName: savedPipelineName === undefined ? current.savedPipelineName : savedPipelineName,
           backgroundColor,
+          labelColor,
           spinSpeed,
+          cameraView,
+          editMode,
+          editorWidth,
+          trafficMode,
+          alertActive,
+          autoRotate,
+          selectedSignal:
+            selectedSignal === undefined ? current.selectedSignal : signalStillPresent ? selectedSignal : null,
         }
       },
     },

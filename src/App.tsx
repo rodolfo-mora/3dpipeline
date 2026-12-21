@@ -1,13 +1,16 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { ControlBar } from './components/ControlBar'
 import { EditorPanel } from './components/EditorPanel'
 import { PipelineScene3D, type PipelineSceneHandle } from './components/PipelineScene3D'
 import { SignalLegend } from './components/SignalLegend'
+import { clampEditorWidth } from './lib/constants'
 import { usePipelineStore } from './store/usePipelineStore'
 
 export default function App() {
   const sceneRef = useRef<PipelineSceneHandle | null>(null)
   const editMode = usePipelineStore((state) => state.editMode)
+  const editorWidth = usePipelineStore((state) => state.editorWidth)
+  const setEditorWidth = usePipelineStore((state) => state.setEditorWidth)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
   const nodes = usePipelineStore((state) => state.nodes)
@@ -26,6 +29,51 @@ export default function App() {
     const id = window.setTimeout(() => setToast(null), 2800)
     return () => window.clearTimeout(id)
   }, [toast, setToast])
+
+  useEffect(() => {
+    const onResize = () => {
+      setEditorWidth(clampEditorWidth(usePipelineStore.getState().editorWidth, window.innerWidth))
+    }
+    onResize()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [setEditorWidth])
+
+  const startEditorResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    const handle = event.currentTarget
+    try {
+      handle.setPointerCapture(event.pointerId)
+    } catch {
+      // Capture can fail for synthetic or already-released pointers.
+    }
+    const previousCursor = document.body.style.cursor
+    const previousUserSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+
+    const onMove = (moveEvent: PointerEvent) => {
+      setEditorWidth(window.innerWidth - moveEvent.clientX)
+    }
+    const onUp = (upEvent: PointerEvent) => {
+      try {
+        if (handle.hasPointerCapture(upEvent.pointerId)) {
+          handle.releasePointerCapture(upEvent.pointerId)
+        }
+      } catch {
+        // Ignore release failures after the pointer is already gone.
+      }
+      document.body.style.cursor = previousCursor
+      document.body.style.userSelect = previousUserSelect
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
 
   return (
     <div className="flex h-full flex-col bg-[#070c0e] text-[#EDE6D9]">
@@ -69,7 +117,17 @@ export default function App() {
         </main>
 
         {editMode && (
-          <div className="absolute inset-y-0 right-0 z-30 h-full w-[min(100%,360px)] shrink-0 shadow-2xl md:static md:w-[340px] md:shadow-none">
+          <div
+            className="absolute inset-y-0 right-0 z-30 h-full max-w-full shrink-0 shadow-2xl md:relative md:shadow-none"
+            style={{ width: editorWidth }}
+          >
+            <button
+              type="button"
+              aria-label="Resize editor"
+              title="Drag to resize editor"
+              onPointerDown={startEditorResize}
+              className="absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize border-0 bg-transparent p-0 hover:bg-[#69BFE0]/30"
+            />
             <EditorPanel />
           </div>
         )}

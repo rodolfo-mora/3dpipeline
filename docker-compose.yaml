@@ -6,5 +6,10 @@ services:
     image: pipeline-3d-visualizer:latest
     container_name: pipeline-3d-visualizer
     ports:
-      - "8080:80"
+      - "8080:8080"
+    volumes:
+      - pipeline-data:/data
     restart: unless-stopped
+
+volumes:
+  pipeline-data:

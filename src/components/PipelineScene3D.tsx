@@ -2,12 +2,19 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import * as THREE from 'three'
 import {
   DEFAULT_BACKGROUND_COLOR,
+  DEFAULT_LABEL_COLOR,
   FOG_DENSITY,
   GRID_Y,
   DEFAULT_SPIN_SPEED,
   HIGH_LOAD_MULTIPLIER,
   LABEL_Y_OFFSET,
+  MAX_CAMERA_PHI,
+  MIN_CAMERA_PHI,
+  MAX_CAMERA_RADIUS,
+  MIN_CAMERA_RADIUS,
+  clampCameraView,
   clampNodePosition,
+  defaultCameraView,
   RECORD_DURATION_MS,
   RECORD_FILENAME,
 } from '../lib/constants'
@@ -112,10 +119,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
+  const labelColor = usePipelineStore((state) => state.labelColor)
+  const cameraSyncId = usePipelineStore((state) => state.cameraSyncId)
   const selectNode = usePipelineStore((state) => state.selectNode)
   const setEditMode = usePipelineStore((state) => state.setEditMode)
   const moveNode = usePipelineStore((state) => state.moveNode)
   const checkpointHistory = usePipelineStore((state) => state.checkpointHistory)
+  const setCameraView = usePipelineStore((state) => state.setCameraView)
 
   const nodesRef = useRef(nodes)
   const edgesRef = useRef(edges)
@@ -130,10 +140,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const setEditModeRef = useRef(setEditMode)
   const moveNodeRef = useRef(moveNode)
   const checkpointHistoryRef = useRef(checkpointHistory)
+  const setCameraViewRef = useRef(setCameraView)
   const draggingNodeRef = useRef(false)
 
   const rebuildRef = useRef<(() => void) | null>(null)
   const applyBackgroundRef = useRef<((color: string) => void) | null>(null)
+  const applyStoredCameraRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     if (!draggingNodeRef.current) {
@@ -151,6 +163,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     setEditModeRef.current = setEditMode
     moveNodeRef.current = moveNode
     checkpointHistoryRef.current = checkpointHistory
+    setCameraViewRef.current = setCameraView
   }, [
     nodes,
     edges,
@@ -165,6 +178,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     setEditMode,
     moveNode,
     checkpointHistory,
+    setCameraView,
   ])
 
   useImperativeHandle(ref, () => ({
@@ -272,10 +286,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const edgeRuntimes: EdgeRuntime[] = []
     const packetRuntimes: PacketRuntime[] = []
 
+    const fallbackCamera = defaultCameraView(container.clientWidth)
+    const storedCamera = usePipelineStore.getState().cameraView
+    const initialCamera = storedCamera ? clampCameraView(storedCamera) : fallbackCamera
     const orbit: OrbitState = {
-      theta: 0.1,
-      phi: 1.02,
-      radius: container.clientWidth < 700 ? 24.5 : 21.2,
+      theta: initialCamera.theta,
+      phi: initialCamera.phi,
+      radius: initialCamera.radius,
       dragging: false,
       moved: false,
       lastX: 0,
@@ -283,7 +300,36 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       pinchDistance: null,
     }
     let nodeDrag: NodeDragState | null = null
+    let cameraSaveTimer = 0
+    let lastCameraSave = 0
     applyCamera(camera, orbit)
+
+    const saveCameraView = (immediate = false) => {
+      const write = () => {
+        lastCameraSave = performance.now()
+        setCameraViewRef.current({
+          theta: orbit.theta,
+          phi: orbit.phi,
+          radius: orbit.radius,
+        })
+      }
+      window.clearTimeout(cameraSaveTimer)
+      if (immediate) {
+        write()
+        return
+      }
+      cameraSaveTimer = window.setTimeout(write, 180)
+    }
+
+    const applyStoredCamera = () => {
+      const next = usePipelineStore.getState().cameraView
+      const view = next ? clampCameraView(next) : defaultCameraView(container.clientWidth)
+      orbit.theta = view.theta
+      orbit.phi = view.phi
+      orbit.radius = view.radius
+      applyCamera(camera, orbit)
+    }
+    applyStoredCameraRef.current = applyStoredCamera
 
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
@@ -517,6 +563,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (autoRotateRef.current && !orbit.dragging && !nodeDrag) {
         orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
         applyCamera(camera, orbit)
+        if (performance.now() - lastCameraSave > 1200) saveCameraView()
       }
 
       for (const runtime of nodeRuntimes) {
@@ -707,8 +754,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.lastX = event.clientX
       orbit.lastY = event.clientY
       orbit.theta -= dx * 0.0055
-      orbit.phi = THREE.MathUtils.clamp(orbit.phi + dy * 0.0045, 0.22, Math.PI / 2 - 0.08)
+      orbit.phi = THREE.MathUtils.clamp(orbit.phi + dy * 0.0045, MIN_CAMERA_PHI, MAX_CAMERA_PHI)
       applyCamera(camera, orbit)
+      saveCameraView()
     }
 
     const onPointerUp = (event: PointerEvent) => {
@@ -731,13 +779,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const wasDrag = orbit.moved
       orbit.dragging = false
       canvas.style.cursor = 'default'
+      if (wasDrag) saveCameraView(true)
       if (!wasDrag) hitTest(event.clientX, event.clientY)
     }
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
-      orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.012, 8, 36)
+      orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.012, MIN_CAMERA_RADIUS, MAX_CAMERA_RADIUS)
       applyCamera(camera, orbit)
+      saveCameraView()
     }
 
     const activePointers = new Map<number, PointerEvent>()
@@ -770,9 +820,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (first && second && orbit.pinchDistance) {
           const distance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)
           const scale = orbit.pinchDistance / Math.max(distance, 1)
-          orbit.radius = THREE.MathUtils.clamp(orbit.radius * scale, 8, 36)
+          orbit.radius = THREE.MathUtils.clamp(
+            orbit.radius * scale,
+            MIN_CAMERA_RADIUS,
+            MAX_CAMERA_RADIUS,
+          )
           orbit.pinchDistance = distance
           applyCamera(camera, orbit)
+          saveCameraView()
         }
         return
       }
@@ -795,17 +850,23 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const resizeObserver = new ResizeObserver(resize)
     resizeObserver.observe(container)
     window.addEventListener('resize', resize)
+    const onPageHide = () => saveCameraView(true)
+    window.addEventListener('pagehide', onPageHide)
 
     animate()
 
     return () => {
       disposed = true
+      saveCameraView(true)
+      window.clearTimeout(cameraSaveTimer)
       window.cancelAnimationFrame(frameId)
       rebuildRef.current = null
       applyBackgroundRef.current = null
+      applyStoredCameraRef.current = null
       rendererRef.current = null
       resizeObserver.disconnect()
       window.removeEventListener('resize', resize)
+      window.removeEventListener('pagehide', onPageHide)
       canvas.removeEventListener('pointerdown', onPointerDownCapture)
       canvas.removeEventListener('pointermove', onPointerMoveCapture)
       canvas.removeEventListener('pointerup', onPointerUpCapture)
@@ -833,6 +894,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   useEffect(() => {
     applyBackgroundRef.current?.(backgroundColor)
   }, [backgroundColor])
+
+  useEffect(() => {
+    const apply = () => applyStoredCameraRef.current?.()
+    apply()
+    return usePipelineStore.persist.onFinishHydration(apply)
+  }, [cameraSyncId])
 
   return (
     <div
@@ -867,14 +934,20 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
               }}
             >
               <div
-                className="whitespace-nowrap font-mono text-[11px] font-medium tracking-wide text-[#EDE6D9]"
-                style={{ opacity: dimmed ? 0.35 : 1 }}
+                className="whitespace-nowrap font-mono text-[11px] font-medium tracking-wide"
+                style={{
+                  color: isHexColor(labelColor) ? labelColor : DEFAULT_LABEL_COLOR,
+                  opacity: dimmed ? 0.35 : 1,
+                }}
               >
                 {node.label}
               </div>
               <div
-                className="hidden whitespace-nowrap font-mono text-[9px] text-[#8aa0a6] sm:block"
-                style={{ opacity: dimmed ? 0.28 : 1 }}
+                className="hidden whitespace-nowrap font-mono text-[9px] sm:block"
+                style={{
+                  color: isHexColor(labelColor) ? labelColor : DEFAULT_LABEL_COLOR,
+                  opacity: dimmed ? 0.28 : 0.72,
+                }}
               >
                 {node.subtitle}
               </div>
