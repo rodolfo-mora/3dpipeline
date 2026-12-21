@@ -13,10 +13,13 @@ import {
   clampSpinSpeed,
 } from '../lib/constants'
 import { createId } from '../lib/ids'
+import { isGroupLabel, pruneGroupLabels, syncGroupLabelsForNodes } from '../lib/groupLabels'
+import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
 import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode } from '../lib/validation'
 import type {
   CameraView,
   EdgeConfig,
+  GroupLabel,
   NodeConfig,
   PipelineSnapshot,
   TrafficMode,
@@ -29,6 +32,7 @@ const MAX_HISTORY = 40
 interface PipelineState {
   nodes: NodeConfig[]
   edges: EdgeConfig[]
+  groupLabels: GroupLabel[]
   backgroundColor: string
   labelColor: string
   spinSpeed: number
@@ -64,6 +68,11 @@ interface PipelineState {
   setSelectedSignal: (signal: string | null) => void
   setToast: (message: string | null) => void
   addNode: () => void
+  setNodeTypeQuantity: (typeName: string, quantity: number) => void
+  addGroupLabel: (text: string) => void
+  updateGroupLabel: (id: string, patch: Partial<Pick<GroupLabel, 'text' | 'nodeIds'>>) => void
+  toggleGroupLabelNode: (id: string, nodeId: string) => void
+  removeGroupLabel: (id: string) => void
   checkpointHistory: () => void
   moveNode: (id: string, position: Vec3) => void
   updateNode: (id: string, patch: Partial<NodeConfig>) => void
@@ -144,14 +153,22 @@ function persistedTopology(value: unknown): PipelineSnapshot | null {
     nodes: 'nodes' in value ? value.nodes : undefined,
     edges: 'edges' in value ? value.edges : undefined,
   }
-  return isPipelineSnapshot(topology) ? topology : null
+  if (!isPipelineSnapshot(topology)) return null
+  const groupLabels =
+    'groupLabels' in value && Array.isArray(value.groupLabels) ? value.groupLabels.filter(isGroupLabel) : []
+  return { ...topology, groupLabels }
 }
 
-function snapshotOf(nodes: NodeConfig[], edges: EdgeConfig[]): PipelineSnapshot {
+function snapshotOf(nodes: NodeConfig[], edges: EdgeConfig[], groupLabels: GroupLabel[]): PipelineSnapshot {
   return {
     nodes: structuredClone(nodes),
     edges: structuredClone(edges),
+    groupLabels: structuredClone(groupLabels),
   }
+}
+
+function cleanLabelText(value: string): string {
+  return value.trim().slice(0, 40)
 }
 
 function defaultNode(index: number): NodeConfig {
@@ -190,15 +207,16 @@ export const usePipelineStore = create<PipelineState>()(
   persist(
     (set, get) => {
       const pushHistory = () => {
-        const { nodes, edges, history } = get()
+        const { nodes, edges, groupLabels, history } = get()
         set({
-          history: [...history.slice(-(MAX_HISTORY - 1)), snapshotOf(nodes, edges)],
+          history: [...history.slice(-(MAX_HISTORY - 1)), snapshotOf(nodes, edges, groupLabels)],
         })
       }
 
       return {
         nodes: initial.nodes,
         edges: initial.edges,
+        groupLabels: [],
         backgroundColor: DEFAULT_BACKGROUND_COLOR,
         labelColor: DEFAULT_LABEL_COLOR,
         spinSpeed: DEFAULT_SPIN_SPEED,
@@ -249,9 +267,86 @@ export const usePipelineStore = create<PipelineState>()(
           const node = defaultNode(get().nodes.length)
           set({
             nodes: [...get().nodes, node],
+            groupLabels: pruneGroupLabels(get().groupLabels, [...get().nodes, node]),
             selectedNodeId: node.id,
             selectedEdgeId: null,
             editMode: true,
+            presetId: 'custom',
+          })
+        },
+
+        setNodeTypeQuantity: (typeName, quantity) => {
+          const result = applyNodeTypeQuantity(get().nodes, get().edges, typeName, quantity)
+          if ('error' in result) {
+            set({ toast: result.error })
+            return
+          }
+          pushHistory()
+          const selectedStillPresent = result.nodes.some((node) => node.id === get().selectedNodeId)
+          set({
+            nodes: result.nodes,
+            edges: result.edges,
+            groupLabels: syncGroupLabelsForNodes(get().groupLabels, get().nodes, result.nodes),
+            selectedNodeId: selectedStillPresent
+              ? get().selectedNodeId
+              : (result.nodes.find((node) => node.nodeType === result.typeName)?.id ?? null),
+            selectedEdgeId: null,
+            editMode: true,
+            presetId: 'custom',
+            toast: `${result.typeName} × ${result.quantity}`,
+          })
+        },
+
+        addGroupLabel: (text) => {
+          const cleaned = cleanLabelText(text)
+          if (!cleaned) {
+            set({ toast: 'Enter a label name.' })
+            return
+          }
+          pushHistory()
+          const label: GroupLabel = { id: createId('label'), text: cleaned, nodeIds: [] }
+          set({
+            groupLabels: [...get().groupLabels, label],
+            editMode: true,
+            presetId: 'custom',
+            toast: `Created label ${cleaned}.`,
+          })
+        },
+
+        updateGroupLabel: (id, patch) => {
+          set({
+            groupLabels: get().groupLabels.map((label) =>
+              label.id === id
+                ? {
+                    ...label,
+                    text: patch.text === undefined ? label.text : cleanLabelText(patch.text) || label.text,
+                    nodeIds: patch.nodeIds ?? label.nodeIds,
+                  }
+                : label,
+            ),
+            presetId: 'custom',
+          })
+        },
+
+        toggleGroupLabelNode: (id, nodeId) => {
+          pushHistory()
+          set({
+            groupLabels: get().groupLabels.map((label) => {
+              if (label.id !== id) return label
+              const tagged = label.nodeIds.includes(nodeId)
+              return {
+                ...label,
+                nodeIds: tagged ? label.nodeIds.filter((entry) => entry !== nodeId) : [...label.nodeIds, nodeId],
+              }
+            }),
+            presetId: 'custom',
+          })
+        },
+
+        removeGroupLabel: (id) => {
+          pushHistory()
+          set({
+            groupLabels: get().groupLabels.filter((label) => label.id !== id),
             presetId: 'custom',
           })
         },
@@ -301,6 +396,10 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             nodes: get().nodes.filter((node) => node.id !== id),
             edges: get().edges.filter((edge) => edge.source !== id && edge.target !== id),
+            groupLabels: pruneGroupLabels(
+              get().groupLabels,
+              get().nodes.filter((node) => node.id !== id),
+            ),
             selectedNodeId: get().selectedNodeId === id ? null : get().selectedNodeId,
             presetId: 'custom',
           })
@@ -358,6 +457,7 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             nodes: structuredClone(previous.nodes),
             edges: structuredClone(previous.edges),
+            groupLabels: structuredClone(previous.groupLabels ?? []),
             history: history.slice(0, -1),
             selectedNodeId: null,
             selectedEdgeId: null,
@@ -371,6 +471,7 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             nodes: cloned.nodes,
             edges: cloned.edges,
+            groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             spinSpeed: DEFAULT_SPIN_SPEED,
@@ -398,6 +499,7 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             nodes: cloned.nodes,
             edges: cloned.edges,
+            groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             spinSpeed: DEFAULT_SPIN_SPEED,
@@ -423,6 +525,7 @@ export const usePipelineStore = create<PipelineState>()(
               position: clampNodePosition(node.position),
             })),
             edges: structuredClone(snapshot.edges),
+            groupLabels: structuredClone(snapshot.groupLabels ?? []),
             backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
             labelColor: snapshot.labelColor ?? get().labelColor,
             presetId: 'custom',
@@ -443,6 +546,7 @@ export const usePipelineStore = create<PipelineState>()(
               position: clampNodePosition(node.position),
             })),
             edges: structuredClone(snapshot.edges),
+            groupLabels: structuredClone(snapshot.groupLabels ?? []),
             backgroundColor: snapshot.backgroundColor ?? get().backgroundColor,
             labelColor: snapshot.labelColor ?? get().labelColor,
             presetId: 'custom',
@@ -458,7 +562,7 @@ export const usePipelineStore = create<PipelineState>()(
         setSavedPipeline: (id, name) => set({ savedPipelineId: id, savedPipelineName: name }),
 
         exportSnapshot: () => ({
-          ...snapshotOf(get().nodes, get().edges),
+          ...snapshotOf(get().nodes, get().edges, get().groupLabels),
           backgroundColor: get().backgroundColor,
           labelColor: get().labelColor,
         }),
@@ -469,6 +573,7 @@ export const usePipelineStore = create<PipelineState>()(
       partialize: (state) => ({
         nodes: state.nodes,
         edges: state.edges,
+        groupLabels: state.groupLabels,
         presetId: state.presetId,
         savedPipelineId: state.savedPipelineId,
         savedPipelineName: state.savedPipelineName,
@@ -508,6 +613,7 @@ export const usePipelineStore = create<PipelineState>()(
             position: clampNodePosition(node.position),
           })),
           edges: topology.edges,
+          groupLabels: pruneGroupLabels(topology.groupLabels ?? [], topology.nodes),
           presetId,
           savedPipelineId: savedPipelineId === undefined ? current.savedPipelineId : savedPipelineId,
           savedPipelineName: savedPipelineName === undefined ? current.savedPipelineName : savedPipelineName,

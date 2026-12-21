@@ -3,29 +3,21 @@ import {
   AlertTriangle,
   Download,
   FolderOpen,
+  Layers,
   PanelRight,
   Pause,
   Play,
   RotateCcw,
-  Save,
-  Trash2,
   Video,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
-import { PRESETS } from '../data/presets'
 import { useEpsCounter } from '../hooks/useEpsCounter'
 import { MAX_SPIN_SPEED, MIN_SPIN_SPEED } from '../lib/constants'
-import {
-  createSavedPipeline,
-  deleteSavedPipeline,
-  getSavedPipeline,
-  listSavedPipelines,
-  updateSavedPipeline,
-  type SavedPipelineSummary,
-} from '../lib/pipelineApi'
+import { listSavedPipelines, type SavedPipelineSummary } from '../lib/pipelineApi'
 import { parsePipelineJson } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import type { PipelineSceneHandle } from './PipelineScene3D'
+import { TopologyPanel } from './TopologyPanel'
 
 interface ControlBarProps {
   sceneRef: RefObject<PipelineSceneHandle | null>
@@ -36,27 +28,23 @@ const idleButton =
 
 export function ControlBar({ sceneRef }: ControlBarProps) {
   const fileRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const [recording, setRecording] = useState(false)
   const [savedPipelines, setSavedPipelines] = useState<SavedPipelineSummary[]>([])
-  const [saving, setSaving] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
   const editMode = usePipelineStore((state) => state.editMode)
-  const presetId = usePipelineStore((state) => state.presetId)
-  const savedPipelineId = usePipelineStore((state) => state.savedPipelineId)
   const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
   const toggleEditMode = usePipelineStore((state) => state.toggleEditMode)
   const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
   const setSpinSpeed = usePipelineStore((state) => state.setSpinSpeed)
-  const loadPreset = usePipelineStore((state) => state.loadPreset)
   const resetToPreset = usePipelineStore((state) => state.resetToPreset)
   const importSnapshot = usePipelineStore((state) => state.importSnapshot)
-  const loadSavedPipeline = usePipelineStore((state) => state.loadSavedPipeline)
-  const setSavedPipeline = usePipelineStore((state) => state.setSavedPipeline)
   const exportSnapshot = usePipelineStore((state) => state.exportSnapshot)
   const setToast = usePipelineStore((state) => state.setToast)
   const eps = useEpsCounter(trafficMode, alertActive)
@@ -65,7 +53,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
     try {
       setSavedPipelines(await listSavedPipelines())
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not load saved pipelines.'
+      const message = error instanceof Error ? error.message : 'Could not load saved topologies.'
       setToast(message)
     }
   }
@@ -78,13 +66,31 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
       })
       .catch((error: unknown) => {
         if (cancelled) return
-        const message = error instanceof Error ? error.message : 'Could not load saved pipelines.'
+        const message = error instanceof Error ? error.message : 'Could not load saved topologies.'
         setToast(message)
       })
     return () => {
       cancelled = true
     }
   }, [setToast])
+
+  useEffect(() => {
+    if (!panelOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
+        setPanelOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPanelOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [panelOpen])
 
   const exportJson = () => {
     const snapshot = exportSnapshot()
@@ -111,62 +117,6 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
     }
   }
 
-  const savePipeline = async (asNew: boolean) => {
-    if (saving) return
-    const snapshot = exportSnapshot()
-    try {
-      setSaving(true)
-      if (!asNew && savedPipelineId && savedPipelineName) {
-        const saved = await updateSavedPipeline(savedPipelineId, savedPipelineName, snapshot)
-        setSavedPipeline(saved.id, saved.name)
-        await refreshSavedPipelines()
-        setToast(`Saved ${saved.name}.`)
-        return
-      }
-
-      const suggested = savedPipelineName ?? 'My pipeline'
-      const name = window.prompt('Save pipeline as', suggested)?.trim()
-      if (!name) return
-      const saved = await createSavedPipeline(name, snapshot)
-      setSavedPipeline(saved.id, saved.name)
-      await refreshSavedPipelines()
-      setToast(`Saved ${saved.name}.`)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not save pipeline.'
-      setToast(message)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const loadPipeline = async (id: string) => {
-    if (!id) return
-    try {
-      const saved = await getSavedPipeline(id)
-      loadSavedPipeline(saved.id, saved.name, saved.snapshot)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not load pipeline.'
-      setToast(message)
-    }
-  }
-
-  const removePipeline = async () => {
-    if (!savedPipelineId || !savedPipelineName) {
-      setToast('Load a saved pipeline before deleting it.')
-      return
-    }
-    if (!window.confirm(`Delete saved pipeline "${savedPipelineName}"?`)) return
-    try {
-      await deleteSavedPipeline(savedPipelineId)
-      setSavedPipeline(null, null)
-      await refreshSavedPipelines()
-      setToast(`Deleted ${savedPipelineName}.`)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not delete pipeline.'
-      setToast(message)
-    }
-  }
-
   const record = async () => {
     if (recording) return
     const handle = sceneRef.current
@@ -188,7 +138,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   }
 
   return (
-    <header className="z-30 border-b border-[#2a4548] bg-[#122022] px-3 py-2 md:px-4">
+    <header className="relative z-30 border-b border-[#2a4548] bg-[#122022] px-3 py-2 md:px-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-2 flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-[#3a5558] bg-[#0d181a]">
@@ -262,67 +212,25 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
             />
             <span className="w-8 text-right text-[#8aa0a6]">{spinSpeed.toFixed(2)}x</span>
           </label>
-          <select
-            value={PRESETS.some((preset) => preset.id === presetId) ? presetId : 'custom'}
-            onChange={(event) => {
-              if (event.target.value !== 'custom') loadPreset(event.target.value)
-            }}
-            className="rounded-[5px] border border-[#3a5558] bg-[#0d181a] px-2 py-1 font-mono text-[10px] text-[#EDE6D9]"
-          >
-            {PRESETS.map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {preset.name}
-              </option>
-            ))}
-            <option value="custom">Custom topology</option>
-          </select>
-          <select
-            value={savedPipelineId ?? ''}
-            onChange={(event) => {
-              void loadPipeline(event.target.value)
-            }}
-            className="rounded-[5px] border border-[#3a5558] bg-[#0d181a] px-2 py-1 font-mono text-[10px] text-[#EDE6D9]"
-            aria-label="Load saved pipeline"
-          >
-            <option value="">Load saved pipeline</option>
-            {savedPipelines.map((pipeline) => (
-              <option key={pipeline.id} value={pipeline.id}>
-                {pipeline.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => {
-              void savePipeline(false)
-            }}
-            disabled={saving}
-            className={`${idleButton} disabled:opacity-60`}
-          >
-            <Save size={12} />
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void savePipeline(true)
-            }}
-            disabled={saving}
-            className={`${idleButton} disabled:opacity-60`}
-          >
-            Save as
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void removePipeline()
-            }}
-            disabled={!savedPipelineId}
-            className={`${idleButton} disabled:opacity-60`}
-          >
-            <Trash2 size={12} />
-            Delete
-          </button>
+          <div className="relative" ref={panelRef}>
+            <button
+              type="button"
+              onClick={() => setPanelOpen((open) => !open)}
+              className={`${idleButton} ${panelOpen ? 'border-[#69BFE0] text-[#69BFE0]' : ''}`}
+              aria-expanded={panelOpen}
+              aria-haspopup="dialog"
+            >
+              <Layers size={12} />
+              {savedPipelineName ?? 'Topologies'}
+            </button>
+            {panelOpen && (
+              <TopologyPanel
+                savedPipelines={savedPipelines}
+                onRefresh={refreshSavedPipelines}
+                onClose={() => setPanelOpen(false)}
+              />
+            )}
+          </div>
           <button type="button" onClick={() => fileRef.current?.click()} className={idleButton}>
             <FolderOpen size={12} />
             Import

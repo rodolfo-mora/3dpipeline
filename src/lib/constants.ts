@@ -19,6 +19,7 @@ export const FOG_DENSITY = 0.022
 export const GRID_Y = -0.7
 export const MIN_NODE_Y = GRID_Y + 0.64
 export const LABEL_Y_OFFSET = -1.12
+export const GROUP_LABEL_Y_OFFSET = 1.05
 
 export function clampNodePosition(position: [number, number, number]): [number, number, number] {
   return [

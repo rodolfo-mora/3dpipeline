@@ -72,6 +72,7 @@ export interface NodeConfig {
   color: string
   shape: NodeShape
   icon?: NodeIcon
+  nodeType?: string
   position: Vec3
   hasPulseRing?: boolean
   hasAlertRing?: boolean
@@ -89,9 +90,16 @@ export interface EdgeConfig {
   flowDirection: FlowDirection
 }
 
+export interface GroupLabel {
+  id: string
+  text: string
+  nodeIds: string[]
+}
+
 export interface PipelineSnapshot {
   nodes: NodeConfig[]
   edges: EdgeConfig[]
+  groupLabels?: GroupLabel[]
   backgroundColor?: string
   labelColor?: string
 }

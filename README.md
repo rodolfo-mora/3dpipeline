@@ -34,11 +34,13 @@ The image builds the Vite app and serves it with the SQLite API. Saved pipelines
 - **Move nodes** by clicking and dragging them in the 3D scene.
 - **Stop spin** pauses camera auto-rotation and node idle rotation. **Start spin** resumes them. The **Spin** slider sets how fast that rotation runs.
 - **Edit Mode** adds, removes, and restyles nodes and vectors: labels, colors, shapes, curve offsets, packet speed, signal tags, and flow direction (`forward`, `backward`, `bidirectional`). Updating a node color also recolors the vectors connected to that node. Available shapes include `layers`, `sunburst`, `beacon`, `helm`, `penguin`, `flame`, `db`, `cloud`, and `agent`. The same panel also sets the scene background color and label text color. Drag the left edge of the editor to resize it.
+- **Node type** and **Quantity** create that many nodes of one kind. For example, VictoriaMetrics with quantity 4 shows four VictoriaMetrics nodes and copies the original connections.
+- **Group labels** tag a set of nodes. Create a label such as `VictoriaStack`, then check the nodes that belong to it. The label appears above that group in the scene.
 - **Normal Traffic / High Load Spike** changes packet speed, node rotation, ring pulse, and the EPS counter.
 - **Trigger Alert / Resolve Alert** pulses red rings on alert-enabled nodes.
 - **Signal pills** filter the scene by edge tag. **Reset** restores every signal.
 - **Record 5s** captures the live canvas and downloads `pipeline-3d.webm`.
-- **Save** stores the current pipeline in SQLite. **Save as** creates another named copy. **Load saved pipeline** restores a saved graph, and **Delete** removes the loaded saved pipeline.
+- **Topologies** opens the saved-graph panel. Type a name, then **Save**. **Save as new** stores another copy. Click a saved name to load it, and use the trash button to delete it. Preset graphs are listed as buttons in the same panel.
 
 The current topology, scene background color, label text color, editor width, spin speed, camera view, and session controls (edit mode, traffic, alerts, spin on/off, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in the SQLite database at `data/pipelines.db`. Reset restores the default view and controls along with the Observability Pipeline.
 

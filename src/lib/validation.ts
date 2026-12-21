@@ -12,6 +12,7 @@ import {
   type TrafficMode,
   type Vec3,
 } from '../types/pipeline'
+import { isGroupLabel } from './groupLabels'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -69,6 +70,7 @@ export function isNodeConfig(value: unknown): value is NodeConfig {
     isHexColor(value.color) &&
     isNodeShape(value.shape) &&
     (value.icon === undefined || isNodeIcon(value.icon)) &&
+    (value.nodeType === undefined || typeof value.nodeType === 'string') &&
     isVec3(value.position) &&
     (value.hasPulseRing === undefined || typeof value.hasPulseRing === 'boolean') &&
     (value.hasAlertRing === undefined || typeof value.hasAlertRing === 'boolean')
@@ -96,9 +98,14 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (!value.nodes.every(isNodeConfig) || !value.edges.every(isEdgeConfig)) return false
   if (value.backgroundColor !== undefined && !isHexColor(value.backgroundColor)) return false
   if (value.labelColor !== undefined && !isHexColor(value.labelColor)) return false
+  if (value.groupLabels !== undefined && (!Array.isArray(value.groupLabels) || !value.groupLabels.every(isGroupLabel))) {
+    return false
+  }
 
   const ids = new Set(value.nodes.map((node) => node.id))
-  return value.edges.every((edge) => ids.has(edge.source) && ids.has(edge.target))
+  if (!value.edges.every((edge) => ids.has(edge.source) && ids.has(edge.target))) return false
+  if (value.groupLabels?.some((label) => label.nodeIds.some((id) => !ids.has(id)))) return false
+  return true
 }
 
 export function parsePipelineJson(raw: string): PipelineSnapshot {
@@ -107,6 +114,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
     return {
       nodes: parsed.nodes,
       edges: parsed.edges,
+      groupLabels: parsed.groupLabels ?? [],
       backgroundColor: parsed.backgroundColor,
       labelColor: parsed.labelColor,
     }

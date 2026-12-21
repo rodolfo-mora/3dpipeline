@@ -6,6 +6,7 @@ import {
   FOG_DENSITY,
   GRID_Y,
   DEFAULT_SPIN_SPEED,
+  GROUP_LABEL_Y_OFFSET,
   HIGH_LOAD_MULTIPLIER,
   LABEL_Y_OFFSET,
   MAX_CAMERA_PHI,
@@ -18,6 +19,7 @@ import {
   RECORD_DURATION_MS,
   RECORD_FILENAME,
 } from '../lib/constants'
+import { groupLabelPosition } from '../lib/groupLabels'
 import { clearGroup, createNodeGeometry, hexColor } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -112,6 +114,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
+  const groupLabels = usePipelineStore((state) => state.groupLabels)
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
   const selectedSignal = usePipelineStore((state) => state.selectedSignal)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
@@ -129,6 +132,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
   const nodesRef = useRef(nodes)
   const edgesRef = useRef(edges)
+  const groupLabelsRef = useRef(groupLabels)
   const selectedNodeIdRef = useRef(selectedNodeId)
   const selectedSignalRef = useRef(selectedSignal)
   const trafficModeRef = useRef(trafficMode)
@@ -152,6 +156,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       nodesRef.current = nodes
     }
     edgesRef.current = edges
+    groupLabelsRef.current = groupLabels
     selectedNodeIdRef.current = selectedNodeId
     selectedSignalRef.current = selectedSignal
     trafficModeRef.current = trafficMode
@@ -167,6 +172,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   }, [
     nodes,
     edges,
+    groupLabels,
     selectedNodeId,
     selectedSignal,
     trafficMode,
@@ -543,6 +549,24 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         const y = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * height, 18, height - 36)
         const behind = projected.z > 1
         label.style.transform = `translate(-50%, 6px) translate(${x}px, ${y}px)`
+        label.style.opacity = behind ? '0' : '1'
+      })
+
+      const groupEls = overlay.querySelectorAll<HTMLElement>('[data-group-label-id]')
+      groupEls.forEach((label) => {
+        const id = label.dataset.groupLabelId
+        const group = groupLabelsRef.current.find((entry) => entry.id === id)
+        const position = group ? groupLabelPosition(group, nodesRef.current) : null
+        if (!position) {
+          label.style.opacity = '0'
+          return
+        }
+        projected.set(position[0], position[1] + GROUP_LABEL_Y_OFFSET, position[2])
+        projected.project(camera)
+        const x = THREE.MathUtils.clamp((projected.x * 0.5 + 0.5) * width, 72, width - 72)
+        const y = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * height, 18, height - 36)
+        const behind = projected.z > 1
+        label.style.transform = `translate(-50%, -120%) translate(${x}px, ${y}px)`
         label.style.opacity = behind ? '0' : '1'
       })
     }
@@ -954,6 +978,21 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             </div>
           )
         })}
+        {groupLabels.map((group) => (
+          <div
+            key={group.id}
+            data-group-label-id={group.id}
+            className="absolute left-0 top-0 rounded-full border border-[#3a5558] bg-[rgba(10,18,20,0.88)] px-2 py-0.5 text-center"
+            style={{ opacity: 0 }}
+          >
+            <div
+              className="whitespace-nowrap font-mono text-[10px] font-semibold uppercase tracking-[0.14em]"
+              style={{ color: isHexColor(labelColor) ? labelColor : DEFAULT_LABEL_COLOR }}
+            >
+              {group.text}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   )

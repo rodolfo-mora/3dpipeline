@@ -1,4 +1,6 @@
 import { Plus, Trash2, Undo2, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfType, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   COLOR_PALETTE,
@@ -139,7 +141,13 @@ export function EditorPanel() {
   const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
+  const groupLabels = usePipelineStore((state) => state.groupLabels)
+  const addGroupLabel = usePipelineStore((state) => state.addGroupLabel)
+  const updateGroupLabel = usePipelineStore((state) => state.updateGroupLabel)
+  const toggleGroupLabelNode = usePipelineStore((state) => state.toggleGroupLabelNode)
+  const removeGroupLabel = usePipelineStore((state) => state.removeGroupLabel)
   const addNode = usePipelineStore((state) => state.addNode)
+  const setNodeTypeQuantity = usePipelineStore((state) => state.setNodeTypeQuantity)
   const updateNode = usePipelineStore((state) => state.updateNode)
   const removeNode = usePipelineStore((state) => state.removeNode)
   const addEdge = usePipelineStore((state) => state.addEdge)
@@ -154,6 +162,24 @@ export function EditorPanel() {
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null
+  const [nodeType, setNodeType] = useState('VictoriaMetrics')
+  const [quantity, setQuantity] = useState(1)
+  const [labelText, setLabelText] = useState('')
+  const [selectedLabelId, setSelectedLabelId] = useState<string | null>(null)
+  const selectedLabel = groupLabels.find((label) => label.id === selectedLabelId) ?? groupLabels[0] ?? null
+  const typeOptions = useMemo(() => {
+    const seen = new Set<string>()
+    const options: string[] = []
+    for (const node of nodes) {
+      const typeName = nodeTypeName(node)
+      const key = typeName.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      options.push(typeName)
+    }
+    return options
+  }, [nodes])
+  const currentQuantity = nodesOfType(nodes, nodeType).length
 
   return (
     <aside className="flex h-full w-full flex-col border-l border-[#2c2c35] bg-[#1a1a1f]">
@@ -193,6 +219,85 @@ export function EditorPanel() {
           <ColorField value={labelColor} onChange={setLabelColor} />
         </section>
 
+        <section className="space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3">
+          <FieldLabel>Group labels</FieldLabel>
+          <form
+            className="flex gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault()
+              addGroupLabel(labelText)
+              setLabelText('')
+            }}
+          >
+            <input
+              value={labelText}
+              onChange={(event) => setLabelText(event.target.value)}
+              placeholder="VictoriaStack"
+              maxLength={40}
+              className="min-w-0 flex-1 rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+            />
+            <button
+              type="submit"
+              className="rounded-md bg-[#38bdf8] px-2 py-1 font-mono text-[10px] font-semibold text-[#0d0d10]"
+            >
+              Create
+            </button>
+          </form>
+          {groupLabels.length === 0 ? (
+            <p className="font-mono text-[10px] text-zinc-500">Create a label, then tag the nodes in that group.</p>
+          ) : (
+            <div className="space-y-1">
+              {groupLabels.map((label) => (
+                <button
+                  key={label.id}
+                  type="button"
+                  onClick={() => setSelectedLabelId(label.id)}
+                  className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
+                    selectedLabel?.id === label.id ? 'border-sky-400 bg-[#1a1a1f]' : 'border-[#2c2c35] bg-[#1a1a1f]/40'
+                  }`}
+                >
+                  <span className="font-mono text-xs text-zinc-200">{label.text}</span>
+                  <span className="font-mono text-[10px] text-zinc-500">{label.nodeIds.length} nodes</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {selectedLabel && (
+            <div className="space-y-2 rounded-md border border-[#2c2c35] bg-[#1a1a1f] p-2">
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={selectedLabel.text}
+                  onChange={(event) => updateGroupLabel(selectedLabel.id, { text: event.target.value })}
+                  className="min-w-0 flex-1 rounded-md border border-[#2c2c35] bg-[#121214] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeGroupLabel(selectedLabel.id)
+                    setSelectedLabelId(null)
+                  }}
+                  className="rounded-md p-1 text-red-400 hover:bg-red-500/10"
+                  title="Delete label"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+              <div className="max-h-36 space-y-1 overflow-auto">
+                {nodes.map((node) => (
+                  <label key={node.id} className="flex items-center gap-2 font-mono text-[11px] text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={selectedLabel.nodeIds.includes(node.id)}
+                      onChange={() => toggleGroupLabelNode(selectedLabel.id, node.id)}
+                    />
+                    {node.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
         <section>
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-mono text-[11px] uppercase tracking-[0.16em] text-zinc-400">Nodes</h2>
@@ -204,6 +309,71 @@ export function EditorPanel() {
               <Plus size={12} /> Add
             </button>
           </div>
+          <form
+            className="mb-3 space-y-2 rounded-lg border border-[#2c2c35] bg-[#121214] p-3"
+            onSubmit={(event) => {
+              event.preventDefault()
+              setNodeTypeQuantity(nodeType, quantity)
+            }}
+          >
+            <div>
+              <FieldLabel>Node type</FieldLabel>
+              <input
+                value={nodeType}
+                onChange={(event) => {
+                  const nextType = event.target.value
+                  setNodeType(nextType)
+                  const nextCount = nodesOfType(nodes, nextType).length
+                  if (nextCount > 0) setQuantity(nextCount)
+                }}
+                placeholder="VictoriaMetrics"
+                className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {typeOptions.map((typeName) => (
+                <button
+                  key={typeName}
+                  type="button"
+                  onClick={() => {
+                    setNodeType(typeName)
+                    setQuantity(Math.max(1, nodesOfType(nodes, typeName).length))
+                  }}
+                  className={`rounded-md border px-2 py-1 font-mono text-[10px] ${
+                    typeKey(typeName) === typeKey(nodeType)
+                      ? 'border-sky-400 text-sky-300'
+                      : 'border-[#2c2c35] text-zinc-300'
+                  }`}
+                >
+                  {typeName}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <FieldLabel>Quantity</FieldLabel>
+                <input
+                  type="number"
+                  min={MIN_NODE_QUANTITY}
+                  max={MAX_NODE_QUANTITY}
+                  value={quantity}
+                  onChange={(event) => setQuantity(Number(event.target.value))}
+                  className="w-full rounded-md border border-[#2c2c35] bg-[#1a1a1f] px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-400"
+                />
+              </div>
+              <button
+                type="submit"
+                className="rounded-md bg-[#38bdf8] px-3 py-1.5 font-mono text-[10px] font-semibold text-[#0d0d10]"
+              >
+                Create
+              </button>
+            </div>
+            <p className="font-mono text-[10px] text-zinc-500">
+              {currentQuantity > 0
+                ? `${currentQuantity} ${nodeType.trim() || 'node'} currently in the scene.`
+                : 'Creates this many nodes of the chosen type.'}
+            </p>
+          </form>
           <div className="space-y-1">
             {nodes.map((node) => (
               <button
