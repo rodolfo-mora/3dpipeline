@@ -20,7 +20,14 @@ import {
   RECORD_FILENAME,
 } from '../lib/constants'
 import { groupLabelPosition } from '../lib/groupLabels'
-import { clearGroup, createNodeGeometry, hexColor } from '../lib/threeScene'
+import {
+  clearGroup,
+  createContactShadowTexture,
+  createNodeGeometry,
+  createSceneEnvironment,
+  floorSurfaceColor,
+  hexColor,
+} from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { DEFAULT_RESPONSE_COLOR, type EdgeConfig, type Vec3 } from '../types/pipeline'
@@ -48,6 +55,7 @@ interface NodeRuntime {
   group: THREE.Group
   body: THREE.Mesh
   wire: THREE.Mesh
+  contactShadow: THREE.Mesh
   pulseRing?: THREE.Mesh
   alertRing?: THREE.Mesh
   baseEmissive: number
@@ -267,27 +275,56 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       antialias: true,
       alpha: false,
       preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
     })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.08
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFShadowMap
     rendererRef.current = renderer
 
-    const ambient = new THREE.AmbientLight(0xc9ddd8, 0.42)
-    const directional = new THREE.DirectionalLight(0xf4efe4, 0.72)
-    directional.position.set(4, 16, 10)
-    const point = new THREE.PointLight(0x8fb8b4, 0.28, 32)
+    const environmentMap = createSceneEnvironment(renderer)
+    const contactShadowMap = createContactShadowTexture()
+    scene.environment = environmentMap
+    scene.environmentIntensity = 0.42
+
+    const hemisphere = new THREE.HemisphereLight(0xd7ece8, 0x1a282a, 0.58)
+    const key = new THREE.DirectionalLight(0xfff4e6, 1.42)
+    key.position.set(6.5, 15, 8.5)
+    key.castShadow = true
+    key.shadow.mapSize.set(2048, 2048)
+    key.shadow.camera.near = 1
+    key.shadow.camera.far = 52
+    key.shadow.camera.left = -20
+    key.shadow.camera.right = 20
+    key.shadow.camera.top = 20
+    key.shadow.camera.bottom = -20
+    key.shadow.bias = -0.00028
+    key.shadow.normalBias = 0.022
+    key.shadow.radius = 3.2
+    key.shadow.intensity = 0.72
+    key.shadow.camera.updateProjectionMatrix()
+    const fill = new THREE.DirectionalLight(0x8eb8be, 0.38)
+    fill.position.set(-8, 6.5, -3)
+    const rim = new THREE.DirectionalLight(0xc9ddd8, 0.26)
+    rim.position.set(-1.5, 5, -12)
+    const point = new THREE.PointLight(0x8fb8b4, 0.34, 36)
     point.position.set(0, 8, 4)
-    scene.add(ambient, directional, point)
+    scene.add(hemisphere, key, fill, rim, point)
 
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(80, 80),
-      new THREE.MeshBasicMaterial({
-        color: initialBackground,
-        depthWrite: false,
+      new THREE.MeshStandardMaterial({
+        color: floorSurfaceColor(initialBackground),
+        roughness: 0.84,
+        metalness: 0.1,
       }),
     )
     floor.rotation.x = -Math.PI / 2
     floor.position.y = GRID_Y - 0.02
+    floor.receiveShadow = true
     scene.add(floor)
 
     const grid = new THREE.GridHelper(72, 72, 0x3d5c60, 0x2a4548)
@@ -422,15 +459,33 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
         const geometry = createNodeGeometry(node.shape)
         const nodeColor = hexColor(node.color)
-        const bodyMaterial = new THREE.MeshStandardMaterial({
+        const bodyMaterial = new THREE.MeshPhysicalMaterial({
           color: nodeColor,
-          metalness: 0.32,
-          roughness: 0.46,
+          metalness: 0.4,
+          roughness: 0.32,
+          clearcoat: 0.42,
+          clearcoatRoughness: 0.24,
+          envMapIntensity: 0.9,
           emissive: nodeColor.clone(),
-          emissiveIntensity: 0.1,
+          emissiveIntensity: 0.06,
         })
         const body = new THREE.Mesh(geometry, bodyMaterial)
         body.userData.nodeId = node.id
+        body.castShadow = true
+        body.receiveShadow = true
+
+        const contactShadow = new THREE.Mesh(
+          new THREE.CircleGeometry(0.98, 28),
+          new THREE.MeshBasicMaterial({
+            map: contactShadowMap,
+            transparent: true,
+            opacity: 0.9,
+            depthWrite: false,
+          }),
+        )
+        contactShadow.rotation.x = -Math.PI / 2
+        contactShadow.position.y = GRID_Y - node.position[1] + 0.014
+        contactShadow.renderOrder = -1
 
         const wireMaterial = new THREE.MeshBasicMaterial({
           color: hexColor(node.color),
@@ -442,12 +497,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         wire.scale.setScalar(1.02)
         wire.userData.nodeId = node.id
 
-        group.add(body, wire)
+        group.add(body, wire, contactShadow)
 
         let pulseRing: THREE.Mesh | undefined
         if (node.hasPulseRing && node.id === 'otel') {
           pulseRing = new THREE.Mesh(
-            new THREE.TorusGeometry(1.08, 0.016, 10, 64),
+            new THREE.TorusGeometry(1.08, 0.016, 12, 80),
             new THREE.MeshBasicMaterial({
               color: hexColor(node.color),
               transparent: true,
@@ -461,7 +516,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         let alertRing: THREE.Mesh | undefined
         if (node.hasAlertRing) {
           alertRing = new THREE.Mesh(
-            new THREE.TorusGeometry(1.48, 0.045, 10, 48),
+            new THREE.TorusGeometry(1.48, 0.045, 12, 64),
             new THREE.MeshBasicMaterial({
               color: 0xf27570,
               transparent: true,
@@ -478,9 +533,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           group,
           body,
           wire,
+          contactShadow,
           pulseRing,
           alertRing,
-          baseEmissive: 0.1,
+          baseEmissive: 0.06,
         })
       }
     }
@@ -504,11 +560,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         const mid = start.clone().add(end).multiplyScalar(0.5)
         mid.add(new THREE.Vector3(...edge.curveOffset))
         const curve = new THREE.QuadraticBezierCurve3(start, mid, end)
-        const tube = new THREE.TubeGeometry(curve, 64, 0.016, 6, false)
-        const material = new THREE.MeshBasicMaterial({
-          color: hexColor(edge.color),
+        const tube = new THREE.TubeGeometry(curve, 96, 0.02, 12, false)
+        const edgeColor = hexColor(edge.color)
+        const material = new THREE.MeshStandardMaterial({
+          color: edgeColor,
+          emissive: edgeColor.clone(),
+          emissiveIntensity: 0.32,
+          roughness: 0.36,
+          metalness: 0.1,
           transparent: true,
-          opacity: 0.58,
+          opacity: 0.78,
         })
         const mesh = new THREE.Mesh(tube, material)
         mesh.userData.edgeId = edge.id
@@ -519,13 +580,20 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           source: edge.source,
           target: edge.target,
           signalTag: edge.signalTag,
-          baseOpacity: 0.58,
+          baseOpacity: 0.78,
         })
 
         const addPacket = (color: string, reverse: boolean, offset: number) => {
+          const packetColor = hexColor(color)
           const packet = new THREE.Mesh(
-            new THREE.SphereGeometry(0.048, 10, 10),
-            new THREE.MeshBasicMaterial({ color: hexColor(color) }),
+            new THREE.SphereGeometry(0.055, 18, 18),
+            new THREE.MeshStandardMaterial({
+              color: packetColor,
+              emissive: packetColor.clone(),
+              emissiveIntensity: 0.62,
+              roughness: 0.28,
+              metalness: 0.14,
+            }),
           )
           packetsGroup.add(packet)
           packetRuntimes.push({
@@ -563,8 +631,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.set(next)
       }
-      if (floor.material instanceof THREE.MeshBasicMaterial) {
-        floor.material.color.set(next)
+      if (floor.material instanceof THREE.MeshStandardMaterial) {
+        floor.material.color.copy(floorSurfaceColor(next))
       }
     }
 
@@ -653,6 +721,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (autoRotateRef.current) {
           runtime.group.rotation.y += delta * 0.35 * load * spin
         }
+        runtime.contactShadow.position.y = GRID_Y - runtime.group.position.y + 0.014
         const matchesSignal = !signal || nodeMatchesSignal(runtime.id, signal)
         const selectedRelated = !selected || connectedToSelection(runtime.id)
         const dimmed = !matchesSignal || !selectedRelated
@@ -666,6 +735,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
               : runtime.baseEmissive
           bodyMaterial.transparent = dimmed
           bodyMaterial.opacity = dimmed ? 0.28 : 1
+          runtime.body.castShadow = !dimmed
+        }
+        const shadowMaterial = runtime.contactShadow.material
+        if (shadowMaterial instanceof THREE.MeshBasicMaterial) {
+          shadowMaterial.opacity = dimmed ? 0.22 : 0.9
         }
         if (wireMaterial instanceof THREE.MeshBasicMaterial) {
           wireMaterial.opacity = 0
@@ -699,8 +773,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           !selected || selectedIds.includes(runtime.source) || selectedIds.includes(runtime.target)
         const dimmed = !matchesSignal || !selectedRelated
         const material = runtime.mesh.material
-        if (material instanceof THREE.MeshBasicMaterial) {
-          material.opacity = dimmed ? 0.08 : selectedRelated && selected ? 0.78 : runtime.baseOpacity
+        if (material instanceof THREE.MeshStandardMaterial) {
+          material.opacity = dimmed ? 0.08 : selectedRelated && selected ? 0.9 : runtime.baseOpacity
         }
       }
 
@@ -1050,11 +1124,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       clearGroup(nodesGroup)
       clearGroup(edgesGroup)
       clearGroup(packetsGroup)
-      scene.remove(floor, grid, ambient, directional, point, nodesGroup, edgesGroup, packetsGroup)
+      scene.remove(floor, grid, hemisphere, key, fill, rim, point, nodesGroup, edgesGroup, packetsGroup)
       floor.geometry.dispose()
       if (floor.material instanceof THREE.Material) floor.material.dispose()
       grid.geometry.dispose()
       disposeGridMaterial(grid)
+      environmentMap.dispose()
+      contactShadowMap.dispose()
       timer.dispose()
       renderer.dispose()
       scene.clear()

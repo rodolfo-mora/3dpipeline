@@ -7,8 +7,8 @@ const LAYERS_EXTRUDE: THREE.ExtrudeGeometryOptions = {
   bevelEnabled: true,
   bevelThickness: 0.02,
   bevelSize: 0.016,
-  bevelSegments: 2,
-  curveSegments: 12,
+  bevelSegments: 3,
+  curveSegments: 20,
 }
 
 function createTopPlateShape(): THREE.Shape {
@@ -416,17 +416,17 @@ function createFlameGeometry(): THREE.BufferGeometry {
 }
 
 function createDatabaseBand(y: number): THREE.BufferGeometry {
-  const geometry = new THREE.TorusGeometry(0.47, 0.035, 10, 32)
+  const geometry = new THREE.TorusGeometry(0.47, 0.035, 16, 48)
   geometry.rotateX(Math.PI / 2)
   geometry.translate(0, y, 0)
   return geometry
 }
 
 function createDatabaseGeometry(): THREE.BufferGeometry {
-  const body = new THREE.CylinderGeometry(0.46, 0.46, 0.92, 32)
-  const top = new THREE.CylinderGeometry(0.5, 0.5, 0.08, 32)
+  const body = new THREE.CylinderGeometry(0.46, 0.46, 0.92, 48)
+  const top = new THREE.CylinderGeometry(0.5, 0.5, 0.08, 48)
   top.translate(0, 0.46, 0)
-  const bottom = new THREE.CylinderGeometry(0.48, 0.48, 0.06, 32)
+  const bottom = new THREE.CylinderGeometry(0.48, 0.48, 0.06, 48)
   bottom.translate(0, -0.46, 0)
 
   const geometry = mergeNodeGeometries([
@@ -517,17 +517,17 @@ export function createNodeGeometry(shape: NodeShape): THREE.BufferGeometry {
     case 'box':
       return new THREE.BoxGeometry(0.92, 0.92, 0.92)
     case 'cylinder':
-      return new THREE.CylinderGeometry(0.5, 0.5, 1.02, 28)
+      return new THREE.CylinderGeometry(0.5, 0.5, 1.02, 48)
     case 'octahedron':
       return new THREE.OctahedronGeometry(0.72)
     case 'icosahedron':
       return new THREE.IcosahedronGeometry(0.76)
     case 'sphere':
-      return new THREE.SphereGeometry(0.68, 28, 28)
+      return new THREE.SphereGeometry(0.68, 48, 32)
     case 'torus':
-      return new THREE.TorusGeometry(0.56, 0.22, 18, 36)
+      return new THREE.TorusGeometry(0.56, 0.22, 28, 64)
     case 'cone':
-      return new THREE.ConeGeometry(0.68, 1.18, 28)
+      return new THREE.ConeGeometry(0.68, 1.18, 48)
     case 'layers':
       return createLayersGeometry()
     case 'sunburst':
@@ -581,4 +581,63 @@ export function clearGroup(group: THREE.Group): void {
 
 export function hexColor(value: string): THREE.Color {
   return new THREE.Color(value)
+}
+
+export function floorSurfaceColor(background: string): THREE.Color {
+  const color = hexColor(background)
+  const hsl = { h: 0, s: 0, l: 0 }
+  color.getHSL(hsl)
+  color.setHSL(hsl.h, Math.min(1, hsl.s * 0.9), Math.min(0.32, hsl.l + 0.055))
+  return color
+}
+
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')
+  if (context) {
+    const gradient = context.createRadialGradient(64, 64, 6, 64, 64, 62)
+    gradient.addColorStop(0, 'rgba(0,0,0,0.62)')
+    gradient.addColorStop(0.42, 'rgba(0,0,0,0.24)')
+    gradient.addColorStop(1, 'rgba(0,0,0,0)')
+    context.fillStyle = gradient
+    context.fillRect(0, 0, size, size)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.needsUpdate = true
+  return texture
+}
+
+export function createSceneEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const envScene = new THREE.Scene()
+  envScene.background = new THREE.Color('#121c20')
+
+  const addGlow = (color: number, size: number, position: [number, number, number]) => {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(size, 16, 12),
+      new THREE.MeshBasicMaterial({ color }),
+    )
+    mesh.position.set(...position)
+    envScene.add(mesh)
+  }
+
+  addGlow(0xfff3e4, 5.5, [9, 11, 7])
+  addGlow(0x8eb8be, 4.2, [-8, 5, -5])
+  addGlow(0xd5e6e2, 3.4, [0, 7, -10])
+
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(18, 32),
+    new THREE.MeshBasicMaterial({ color: 0x0c1418 }),
+  )
+  ground.rotation.x = -Math.PI / 2
+  ground.position.y = -5
+  envScene.add(ground)
+
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const texture = pmrem.fromScene(envScene, 0.08).texture
+  pmrem.dispose()
+  disposeObject3D(envScene)
+  return texture
 }
