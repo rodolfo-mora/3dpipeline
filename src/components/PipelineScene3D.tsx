@@ -24,6 +24,7 @@ import {
   RECORD_DURATION_MS,
   RECORD_FILENAME,
 } from '../lib/constants'
+import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import {
   applyNodeShader,
@@ -162,6 +163,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const selectedSignal = usePipelineStore((state) => state.selectedSignal)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
+  const alertSourceId = usePipelineStore((state) => state.alertSourceId)
+  const alertTargetId = usePipelineStore((state) => state.alertTargetId)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
@@ -191,6 +194,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const selectedSignalRef = useRef(selectedSignal)
   const trafficModeRef = useRef(trafficMode)
   const alertActiveRef = useRef(alertActive)
+  const alertSourceRef = useRef(alertSourceId)
+  const alertTargetRef = useRef(alertTargetId)
   const autoRotateRef = useRef(autoRotate)
   const nodeSpinRef = useRef(nodeSpin)
   const spinSpeedRef = useRef(spinSpeed)
@@ -225,6 +230,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     selectedSignalRef.current = selectedSignal
     trafficModeRef.current = trafficMode
     alertActiveRef.current = alertActive
+    alertSourceRef.current = alertSourceId
+    alertTargetRef.current = alertTargetId
     autoRotateRef.current = autoRotate
     nodeSpinRef.current = nodeSpin
     spinSpeedRef.current = spinSpeed
@@ -247,6 +254,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     selectedSignal,
     trafficMode,
     alertActive,
+    alertSourceId,
+    alertTargetId,
     autoRotate,
     nodeSpin,
     spinSpeed,
@@ -563,19 +572,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           group.add(pulseRing)
         }
 
-        let alertRing: THREE.Mesh | undefined
-        if (node.hasAlertRing) {
-          alertRing = new THREE.Mesh(
-            new THREE.TorusGeometry(1.48, 0.045, 12, 64),
-            new THREE.MeshBasicMaterial({
-              color: 0xf27570,
-              transparent: true,
-              opacity: 0,
-            }),
-          )
-          alertRing.rotation.x = Math.PI / 2
-          group.add(alertRing)
-        }
+        const alertRing = new THREE.Mesh(
+          new THREE.TorusGeometry(1.48, 0.045, 12, 64),
+          new THREE.MeshBasicMaterial({
+            color: 0xf27570,
+            transparent: true,
+            opacity: 0,
+          }),
+        )
+        alertRing.rotation.x = Math.PI / 2
+        group.add(alertRing)
 
         nodesGroup.add(group)
         nodeRuntimes.push({
@@ -599,8 +605,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       packetRuntimes.length = 0
 
       const nodeMap = new Map(nodesRef.current.map((node) => [node.id, node]))
+      const alertState = usePipelineStore.getState()
+      const renderEdges =
+        alertState.alertActive &&
+        alertState.alertSourceId &&
+        alertState.alertTargetId &&
+        alertState.alertSourceId !== alertState.alertTargetId
+          ? [...edgesRef.current, alertRouteEdge(alertState.alertSourceId, alertState.alertTargetId)]
+          : edgesRef.current
 
-      for (const edge of edgesRef.current) {
+      for (const edge of renderEdges) {
         const source = nodeMap.get(edge.source)
         const target = nodeMap.get(edge.target)
         if (!source || !target) continue
@@ -819,7 +833,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (runtime.alertRing) {
           const material = runtime.alertRing.material
           if (material instanceof THREE.MeshBasicMaterial) {
-            if (alerting) {
+            const node = nodesRef.current.find((entry) => entry.id === runtime.id)
+            const showAlert =
+              alerting && node !== undefined && nodeShowsAlert(node, alertSourceRef.current, alertTargetRef.current)
+            if (showAlert) {
               const pulse = 1 + Math.sin(elapsed * 5.2 * load) * 0.16
               runtime.alertRing.scale.setScalar(pulse)
               material.opacity = 0.45 + Math.sin(elapsed * 5.2 * load) * 0.4
@@ -1309,7 +1326,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
   useEffect(() => {
     rebuildEdgesRef.current?.()
-  }, [trafficMode])
+  }, [trafficMode, alertActive, alertSourceId, alertTargetId])
 
   useEffect(() => {
     applyBackgroundRef.current?.(backgroundColor, floorColor)

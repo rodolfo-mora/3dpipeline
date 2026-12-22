@@ -39,6 +39,9 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const viewMode = usePipelineStore((state) => state.viewMode)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
+  const alertSourceId = usePipelineStore((state) => state.alertSourceId)
+  const alertTargetId = usePipelineStore((state) => state.alertTargetId)
+  const nodes = usePipelineStore((state) => state.nodes)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
@@ -49,6 +52,8 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
   const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
+  const setAlertSourceId = usePipelineStore((state) => state.setAlertSourceId)
+  const setAlertTargetId = usePipelineStore((state) => state.setAlertTargetId)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
   const toggleNodeSpin = usePipelineStore((state) => state.toggleNodeSpin)
   const setSpinSpeed = usePipelineStore((state) => state.setSpinSpeed)
@@ -214,6 +219,38 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
             <AlertTriangle size={12} />
             {alertActive ? 'Resolve Alert' : 'Trigger Alert'}
           </button>
+          <label className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+            From
+            <select
+              value={alertSourceId ?? ''}
+              onChange={(event) => setAlertSourceId(event.target.value || null)}
+              className="max-w-[120px] rounded-[4px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-1 py-0.5 font-mono text-[10px] text-[var(--theme-text)]"
+              aria-label="Alert source"
+            >
+              <option value="">Source</option>
+              {nodes.map((node) => (
+                <option key={node.id} value={node.id}>
+                  {node.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+            To
+            <select
+              value={alertTargetId ?? ''}
+              onChange={(event) => setAlertTargetId(event.target.value || null)}
+              className="max-w-[120px] rounded-[4px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-1 py-0.5 font-mono text-[10px] text-[var(--theme-text)]"
+              aria-label="Alert destination"
+            >
+              <option value="">Destination</option>
+              {nodes.map((node) => (
+                <option key={node.id} value={node.id}>
+                  {node.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             onClick={toggleAutoRotate}

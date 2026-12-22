@@ -12,6 +12,7 @@ import {
   clampLabelPosition,
   clampNodePosition,
 } from '../lib/constants'
+import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
@@ -202,6 +203,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const selectedSignal = usePipelineStore((state) => state.selectedSignal)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
+  const alertSourceId = usePipelineStore((state) => state.alertSourceId)
+  const alertTargetId = usePipelineStore((state) => state.alertTargetId)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
@@ -213,6 +216,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const signalRef = useRef(selectedSignal)
   const trafficRef = useRef(trafficMode)
   const alertRef = useRef(alertActive)
+  const alertSourceRef = useRef(alertSourceId)
+  const alertTargetRef = useRef(alertTargetId)
   const backgroundRef = useRef(backgroundColor)
   const floorRef = useRef(floorColor)
   const labelColorRef = useRef(labelColor)
@@ -228,6 +233,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     signalRef.current = selectedSignal
     trafficRef.current = trafficMode
     alertRef.current = alertActive
+    alertSourceRef.current = alertSourceId
+    alertTargetRef.current = alertTargetId
     backgroundRef.current = backgroundColor
     floorRef.current = floorColor
     labelColorRef.current = labelColor
@@ -240,6 +247,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     selectedSignal,
     trafficMode,
     alertActive,
+    alertSourceId,
+    alertTargetId,
     backgroundColor,
     floorColor,
     labelColor,
@@ -359,7 +368,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       packets = []
       const state = usePipelineStore.getState()
       const copies = state.trafficMode === 'high' ? HIGH_LOAD_PACKET_COPIES : 1
-      for (const edge of state.edges) {
+      const renderEdges =
+        state.alertActive && state.alertSourceId && state.alertTargetId && state.alertSourceId !== state.alertTargetId
+          ? [...state.edges, alertRouteEdge(state.alertSourceId, state.alertTargetId)]
+          : state.edges
+      for (const edge of renderEdges) {
         const add = (color: string, reverse: boolean, start: number) => {
           for (let index = 0; index < copies; index += 1) {
             const step = index / copies
@@ -450,7 +463,15 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       const selected = selectedIds.length > 0
       const nodeMap = new Map(nodesRef.current.map((node) => [node.id, node]))
 
-      for (const edge of edgesRef.current) {
+      const renderEdges =
+        alertRef.current &&
+        alertSourceRef.current &&
+        alertTargetRef.current &&
+        alertSourceRef.current !== alertTargetRef.current
+          ? [...edgesRef.current, alertRouteEdge(alertSourceRef.current, alertTargetRef.current)]
+          : edgesRef.current
+
+      for (const edge of renderEdges) {
         const source = nodeMap.get(edge.source)
         const target = nodeMap.get(edge.target)
         if (!source || !target) continue
@@ -466,7 +487,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         const selectedRelated =
           !selected || selectedIds.includes(edge.source) || selectedIds.includes(edge.target)
         ctx.globalAlpha = !matchesSignal || !selectedRelated ? 0.16 : 0.9
-        ctx.strokeStyle = hexOr(edge.color, '#8aa0a6')
+        ctx.strokeStyle = hexOr(edge.color, edge.id === 'alert-route' ? ALERT_COLOR : '#8aa0a6')
         ctx.lineWidth = Math.max(1.2, edgeLineWidth(edge) * view.scale * 2.2)
         ctx.setLineDash(edgeLineStyle(edge) === 'dotted' ? [ctx.lineWidth * 0.4, ctx.lineWidth * 1.8] : [])
         ctx.beginPath()
@@ -478,7 +499,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       ctx.globalAlpha = 1
 
       for (const packet of packets) {
-        const edge = edgesRef.current.find((entry) => entry.id === packet.edgeId)
+        const edge =
+          edgesRef.current.find((entry) => entry.id === packet.edgeId) ??
+          (packet.edgeId === 'alert-route' && alertSourceRef.current && alertTargetRef.current
+            ? alertRouteEdge(alertSourceRef.current, alertTargetRef.current)
+            : undefined)
         if (!edge) continue
         const source = nodeMap.get(edge.source)
         const target = nodeMap.get(edge.target)
@@ -529,7 +554,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
             : 'rgba(237,230,217,0.45)'
         ctx.lineWidth = selectedIds.includes(node.id) || lowContrast ? 2 : 1
         drawNodeShape(ctx, node.shape, point.x, point.y, radius)
-        if (alertRef.current && node.hasAlertRing) {
+        if (alertRef.current && nodeShowsAlert(node, alertSourceRef.current, alertTargetRef.current)) {
           ctx.strokeStyle = '#F27570'
           ctx.lineWidth = 2
           ctx.beginPath()
@@ -835,7 +860,15 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     frameId = window.requestAnimationFrame(animate)
 
     const unsubscribe = usePipelineStore.subscribe((state, previous) => {
-      if (state.edges !== previous.edges || state.trafficMode !== previous.trafficMode) rebuildPackets()
+      if (
+        state.edges !== previous.edges ||
+        state.trafficMode !== previous.trafficMode ||
+        state.alertActive !== previous.alertActive ||
+        state.alertSourceId !== previous.alertSourceId ||
+        state.alertTargetId !== previous.alertTargetId
+      ) {
+        rebuildPackets()
+      }
     })
 
     return () => {

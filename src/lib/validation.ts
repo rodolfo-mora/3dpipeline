@@ -131,6 +131,12 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (value.trafficMode !== undefined && !isTrafficMode(value.trafficMode)) return false
   if (value.viewMode !== undefined && !isViewMode(value.viewMode)) return false
   if (value.alertActive !== undefined && typeof value.alertActive !== 'boolean') return false
+  if (value.alertSourceId !== undefined && value.alertSourceId !== null && typeof value.alertSourceId !== 'string') {
+    return false
+  }
+  if (value.alertTargetId !== undefined && value.alertTargetId !== null && typeof value.alertTargetId !== 'string') {
+    return false
+  }
   if (value.autoRotate !== undefined && typeof value.autoRotate !== 'boolean') return false
   if (value.nodeSpin !== undefined && typeof value.nodeSpin !== 'boolean') return false
   if (
@@ -173,6 +179,8 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       trafficMode: parsed.trafficMode,
       viewMode: parsed.viewMode,
       alertActive: parsed.alertActive,
+      alertSourceId: parsed.alertSourceId,
+      alertTargetId: parsed.alertTargetId,
       autoRotate: parsed.autoRotate,
       nodeSpin: parsed.nodeSpin,
       selectedSignal: parsed.selectedSignal,

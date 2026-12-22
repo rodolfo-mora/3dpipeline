@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { clonePreset, getPresetById, OBSERVABILITY_PRESET } from '../data/presets'
+import { defaultAlertEndpoints, resolveAlertEndpoints } from '../lib/alerts'
 import {
   DEFAULT_BACKGROUND_COLOR,
   DEFAULT_FLOOR_COLOR,
@@ -72,6 +73,8 @@ interface PipelineState {
   trafficMode: TrafficMode
   viewMode: ViewMode
   alertActive: boolean
+  alertSourceId: string | null
+  alertTargetId: string | null
   autoRotate: boolean
   nodeSpin: boolean
   selectedSignal: string | null
@@ -90,6 +93,8 @@ interface PipelineState {
   toggleViewMode: () => void
   setAlertActive: (active: boolean) => void
   toggleAlert: () => void
+  setAlertSourceId: (id: string | null) => void
+  setAlertTargetId: (id: string | null) => void
   toggleAutoRotate: () => void
   toggleNodeSpin: () => void
   setBackgroundColor: (color: string) => void
@@ -268,6 +273,8 @@ function sceneFromSnapshot(
     trafficMode: TrafficMode
     viewMode: ViewMode
     alertActive: boolean
+    alertSourceId: string | null
+    alertTargetId: string | null
     autoRotate: boolean
     nodeSpin: boolean
     selectedSignal: string | null
@@ -301,6 +308,14 @@ function sceneFromSnapshot(
     trafficMode: snapshot.trafficMode ?? current.trafficMode,
     viewMode: snapshot.viewMode ?? current.viewMode,
     alertActive: snapshot.alertActive ?? current.alertActive,
+    ...(() => {
+      const endpoints = resolveAlertEndpoints(
+        snapshot.nodes,
+        snapshot.alertSourceId === undefined ? current.alertSourceId : snapshot.alertSourceId,
+        snapshot.alertTargetId === undefined ? current.alertTargetId : snapshot.alertTargetId,
+      )
+      return { alertSourceId: endpoints.sourceId, alertTargetId: endpoints.targetId }
+    })(),
     autoRotate: snapshot.autoRotate ?? current.autoRotate,
     nodeSpin: snapshot.nodeSpin ?? current.nodeSpin,
     selectedSignal: signalStillPresent ? selectedSignal : null,
@@ -383,6 +398,8 @@ export const usePipelineStore = create<PipelineState>()(
         trafficMode: 'normal',
         viewMode: '3d',
         alertActive: false,
+        alertSourceId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).sourceId,
+        alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
         autoRotate: false,
         nodeSpin: false,
         selectedSignal: null,
@@ -422,7 +439,37 @@ export const usePipelineStore = create<PipelineState>()(
         setViewMode: (mode) => set({ viewMode: mode }),
         toggleViewMode: () => set({ viewMode: get().viewMode === '3d' ? '2d' : '3d' }),
         setAlertActive: (active) => set({ alertActive: active }),
-        toggleAlert: () => set({ alertActive: !get().alertActive }),
+        toggleAlert: () => {
+          const state = get()
+          if (!state.alertActive) {
+            const sourceId = state.alertSourceId
+            const targetId = state.alertTargetId
+            const ids = new Set(state.nodes.map((node) => node.id))
+            if (!sourceId || !targetId || sourceId === targetId || !ids.has(sourceId) || !ids.has(targetId)) {
+              set({ toast: 'Choose different alert source and destination nodes.' })
+              return
+            }
+            set({ alertActive: true })
+            return
+          }
+          set({ alertActive: false })
+        },
+        setAlertSourceId: (id) => {
+          const nodes = get().nodes
+          if (id && !nodes.some((node) => node.id === id)) return
+          set({
+            alertSourceId: id,
+            alertTargetId: id && id === get().alertTargetId ? null : get().alertTargetId,
+          })
+        },
+        setAlertTargetId: (id) => {
+          const nodes = get().nodes
+          if (id && !nodes.some((node) => node.id === id)) return
+          set({
+            alertTargetId: id,
+            alertSourceId: id && id === get().alertSourceId ? null : get().alertSourceId,
+          })
+        },
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
         toggleNodeSpin: () => set({ nodeSpin: !get().nodeSpin }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
@@ -625,6 +672,15 @@ export const usePipelineStore = create<PipelineState>()(
               get().nodes.filter((node) => node.id !== id),
             ),
             ...nodeSelection(get().selectedNodeIds.filter((entry) => entry !== id)),
+            ...(() => {
+              const remaining = get().nodes.filter((node) => node.id !== id)
+              const endpoints = resolveAlertEndpoints(
+                remaining,
+                get().alertSourceId === id ? null : get().alertSourceId,
+                get().alertTargetId === id ? null : get().alertTargetId,
+              )
+              return { alertSourceId: endpoints.sourceId, alertTargetId: endpoints.targetId }
+            })(),
             presetId: 'custom',
           })
         },
@@ -714,6 +770,8 @@ export const usePipelineStore = create<PipelineState>()(
             selectedEdgeId: null,
             selectedSignal: null,
             alertActive: false,
+            alertSourceId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).sourceId,
+            alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
             trafficMode: 'normal',
             viewMode: '3d',
             autoRotate: false,
@@ -749,6 +807,9 @@ export const usePipelineStore = create<PipelineState>()(
             ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
+            alertActive: false,
+            alertSourceId: defaultAlertEndpoints(cloned.nodes).sourceId,
+            alertTargetId: defaultAlertEndpoints(cloned.nodes).targetId,
             autoRotate: false,
             nodeSpin: false,
             editMode: false,
@@ -819,6 +880,8 @@ export const usePipelineStore = create<PipelineState>()(
             trafficMode: state.trafficMode,
             viewMode: state.viewMode,
             alertActive: state.alertActive,
+            alertSourceId: state.alertSourceId,
+            alertTargetId: state.alertTargetId,
             autoRotate: state.autoRotate,
             nodeSpin: state.nodeSpin,
             selectedSignal: state.selectedSignal,
@@ -850,6 +913,8 @@ export const usePipelineStore = create<PipelineState>()(
         trafficMode: state.trafficMode,
         viewMode: state.viewMode,
         alertActive: state.alertActive,
+        alertSourceId: state.alertSourceId,
+        alertTargetId: state.alertTargetId,
         autoRotate: state.autoRotate,
         nodeSpin: state.nodeSpin,
         selectedSignal: state.selectedSignal,
@@ -875,6 +940,19 @@ export const usePipelineStore = create<PipelineState>()(
         const trafficMode = readTrafficMode(persisted) ?? current.trafficMode
         const viewMode = readViewMode(persisted) ?? current.viewMode
         const alertActive = readBoolean(persisted, 'alertActive') ?? current.alertActive
+        const persistedSource =
+          typeof persisted === 'object' && persisted !== null && 'alertSourceId' in persisted
+            ? (persisted as { alertSourceId?: unknown }).alertSourceId
+            : undefined
+        const persistedTarget =
+          typeof persisted === 'object' && persisted !== null && 'alertTargetId' in persisted
+            ? (persisted as { alertTargetId?: unknown }).alertTargetId
+            : undefined
+        const alertEndpoints = resolveAlertEndpoints(
+          topology.nodes,
+          typeof persistedSource === 'string' || persistedSource === null ? persistedSource : current.alertSourceId,
+          typeof persistedTarget === 'string' || persistedTarget === null ? persistedTarget : current.alertTargetId,
+        )
         const autoRotate = readBoolean(persisted, 'autoRotate') ?? current.autoRotate
         const nodeSpin = readBoolean(persisted, 'nodeSpin') ?? current.nodeSpin
         const selectedSignal = readSelectedSignal(persisted)
@@ -906,6 +984,8 @@ export const usePipelineStore = create<PipelineState>()(
           trafficMode,
           viewMode,
           alertActive,
+          alertSourceId: alertEndpoints.sourceId,
+          alertTargetId: alertEndpoints.targetId,
           autoRotate,
           nodeSpin,
           selectedSignal:

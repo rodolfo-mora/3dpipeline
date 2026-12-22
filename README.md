@@ -39,12 +39,12 @@ The image builds the Vite app and serves it with the SQLite API. Saved pipelines
 - **Node type** and **Quantity** create that many nodes of one kind. For example, VictoriaMetrics with quantity 4 shows four VictoriaMetrics nodes and copies the original connections.
 - **Labels** can be created on their own and dragged anywhere in the scene. Each label has its own font color and font size, separate from the node label color and size. Tagging nodes is optional if you also want the label to mark a group.
 - **Normal Traffic / High Load Spike** adds more packets on each vector and also changes packet speed, node rotation, ring pulse, and the EPS counter.
-- **Trigger Alert / Resolve Alert** pulses red rings on alert-enabled nodes.
+- **Trigger Alert / Resolve Alert** sends an alert from the chosen source node to the chosen destination node. Use **From** and **To** to pick those nodes. The source and destination pulse red rings, and a red alert route with arrow packets runs between them. Nodes with **Alert ring** enabled also pulse.
 - **Signal pills** filter the scene by edge tag. **Reset** restores every signal.
 - **File** holds Import, Export, Record 5s, and Reset. **Record 5s** captures the live canvas and downloads `pipeline-3d.webm`.
-- **Topologies** opens the saved-graph panel. Type a name, then **Save**. **Save as new** stores another copy, including the background wall color, floor color, label color, label size, window theme, labels, camera view, 2D or 3D view, spin speed, node spin speed, traffic, alerts, scene spin, node spin, and signal filter. Click a saved name to load it. Use **Delete** on a saved row, or **Delete** beside Save for the open topology, then confirm. Preset graphs are listed as buttons in the same panel.
+- **Topologies** opens the saved-graph panel. Type a name, then **Save**. **Save as new** stores another copy, including the background wall color, floor color, label color, label size, window theme, labels, camera view, 2D or 3D view, spin speed, node spin speed, traffic, alerts, alert source and destination, scene spin, node spin, and signal filter. Click a saved name to load it. Use **Delete** on a saved row, or **Delete** beside Save for the open topology, then confirm. Preset graphs are listed as buttons in the same panel.
 
-The current topology, background wall color, floor color, label text color, label size, window theme, editor width, spin speed, node spin speed, camera view, 2D or 3D view, and session controls (edit mode, traffic, alerts, scene spin, node spin, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in the SQLite database at `data/pipelines.db`. Reset restores the default view and controls along with the Observability Pipeline.
+The current topology, background wall color, floor color, label text color, label size, window theme, editor width, spin speed, node spin speed, camera view, 2D or 3D view, and session controls (edit mode, traffic, alerts, alert source and destination, scene spin, node spin, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in the SQLite database at `data/pipelines.db`. Reset restores the default view and controls along with the Observability Pipeline.
 
 ## Customize or export presets as JSON
 
@@ -62,6 +62,8 @@ The current topology, background wall color, floor color, label text color, labe
   "cameraView": { "theta": 0.1, "phi": 1.02, "radius": 21.2 },
   "trafficMode": "normal",
   "alertActive": false,
+  "alertSourceId": "vm",
+  "alertTargetId": "alertmanager",
   "autoRotate": false,
   "nodeSpin": false,
   "selectedSignal": null,

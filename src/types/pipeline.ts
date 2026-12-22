@@ -128,6 +128,8 @@ export interface PipelineSnapshot {
   trafficMode?: TrafficMode
   viewMode?: ViewMode
   alertActive?: boolean
+  alertSourceId?: string | null
+  alertTargetId?: string | null
   autoRotate?: boolean
   nodeSpin?: boolean
   selectedSignal?: string | null
