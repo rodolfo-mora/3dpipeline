@@ -210,11 +210,15 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
           <button
             type="button"
             onClick={toggleSnapToGrid}
-            aria-pressed={snapToGrid}
-            className={`${idleButton} ${snapToGrid ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
+            aria-pressed={snapToGrid === true}
+            className={
+              snapToGrid === true
+                ? 'inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-accent)] bg-transparent px-2 py-1 font-mono text-[10px] text-[var(--theme-accent)]'
+                : idleButton
+            }
           >
             <Grid3x3 size={12} />
-            Snap grid
+            {snapToGrid === true ? 'Stop snap' : 'Snap grid'}
           </button>
           <button
             type="button"
