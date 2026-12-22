@@ -119,6 +119,7 @@ export interface PipelineSnapshot {
   floorColor?: string
   labelColor?: string
   labelFontSize?: number
+  labelDistance?: number
   nodeSize?: number
   themeWindow?: string
   themePanel?: string
@@ -133,6 +134,7 @@ export interface PipelineSnapshot {
   alertTargetId?: string | null
   autoRotate?: boolean
   nodeSpin?: boolean
+  snapToGrid?: boolean
   selectedSignal?: string | null
 }
 

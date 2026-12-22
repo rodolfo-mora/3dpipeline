@@ -118,6 +118,12 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   ) {
     return false
   }
+  if (
+    value.labelDistance !== undefined &&
+    !(typeof value.labelDistance === 'number' && Number.isFinite(value.labelDistance))
+  ) {
+    return false
+  }
   if (value.nodeSize !== undefined && !(typeof value.nodeSize === 'number' && Number.isFinite(value.nodeSize))) {
     return false
   }
@@ -142,6 +148,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   }
   if (value.autoRotate !== undefined && typeof value.autoRotate !== 'boolean') return false
   if (value.nodeSpin !== undefined && typeof value.nodeSpin !== 'boolean') return false
+  if (value.snapToGrid !== undefined && typeof value.snapToGrid !== 'boolean') return false
   if (
     value.selectedSignal !== undefined &&
     value.selectedSignal !== null &&
@@ -173,6 +180,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       floorColor: parsed.floorColor,
       labelColor: parsed.labelColor,
       labelFontSize: parsed.labelFontSize,
+      labelDistance: parsed.labelDistance,
       nodeSize: parsed.nodeSize,
       themeWindow: parsed.themeWindow,
       themePanel: parsed.themePanel,
@@ -187,6 +195,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       alertTargetId: parsed.alertTargetId,
       autoRotate: parsed.autoRotate,
       nodeSpin: parsed.nodeSpin,
+      snapToGrid: parsed.snapToGrid,
       selectedSignal: parsed.selectedSignal,
     }
   }

@@ -1,14 +1,17 @@
 import { ChevronDown, Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import {
+  MAX_LABEL_DISTANCE,
   MAX_LABEL_FONT_SIZE,
   MAX_LINE_WIDTH,
   MAX_NODE_SIZE,
   MAX_PACKET_SIZE,
+  MIN_LABEL_DISTANCE,
   MIN_LABEL_FONT_SIZE,
   MIN_LINE_WIDTH,
   MIN_NODE_SIZE,
   MIN_PACKET_SIZE,
+  clampLabelDistance,
   clampNodeSize,
 } from '../lib/constants'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
@@ -222,6 +225,8 @@ export function EditorPanel() {
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
+  const labelDistance = usePipelineStore((state) => state.labelDistance)
+  const resolvedLabelDistance = clampLabelDistance(Number.isFinite(labelDistance) ? labelDistance : 1)
   const nodeSize = usePipelineStore((state) => state.nodeSize)
   const resolvedNodeSize = clampNodeSize(Number.isFinite(nodeSize) ? nodeSize : 1)
   const themeWindow = usePipelineStore((state) => state.themeWindow)
@@ -247,6 +252,7 @@ export function EditorPanel() {
   const setFloorColor = usePipelineStore((state) => state.setFloorColor)
   const setLabelColor = usePipelineStore((state) => state.setLabelColor)
   const setLabelFontSize = usePipelineStore((state) => state.setLabelFontSize)
+  const setLabelDistance = usePipelineStore((state) => state.setLabelDistance)
   const setNodeSize = usePipelineStore((state) => state.setNodeSize)
   const setThemeWindow = usePipelineStore((state) => state.setThemeWindow)
   const setThemePanel = usePipelineStore((state) => state.setThemePanel)
@@ -411,6 +417,31 @@ export function EditorPanel() {
                   onChange={(event) => setLabelFontSize(Number(event.target.value))}
                   className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
                   aria-label="Node label size in pixels"
+                />
+              </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Node label distance">
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={MIN_LABEL_DISTANCE}
+                  max={MAX_LABEL_DISTANCE}
+                  step={0.05}
+                  value={resolvedLabelDistance}
+                  onChange={(event) => setLabelDistance(Number(event.target.value))}
+                  className="min-w-0 flex-1"
+                  aria-label="Node label distance"
+                />
+                <input
+                  type="number"
+                  min={MIN_LABEL_DISTANCE}
+                  max={MAX_LABEL_DISTANCE}
+                  step={0.05}
+                  value={resolvedLabelDistance}
+                  onChange={(event) => setLabelDistance(Number(event.target.value))}
+                  className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                  aria-label="Node label distance multiplier"
                 />
               </div>
             </CollapsibleSection>

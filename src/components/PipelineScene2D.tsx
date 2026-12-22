@@ -3,16 +3,19 @@ import {
   DEFAULT_BACKGROUND_COLOR,
   DEFAULT_FLOOR_COLOR,
   DEFAULT_LABEL_COLOR,
+  DEFAULT_LABEL_DISTANCE,
   DEFAULT_LABEL_FONT_SIZE,
   DEFAULT_NODE_SIZE,
   HIGH_LOAD_MULTIPLIER,
   HIGH_LOAD_PACKET_COPIES,
   RECORD_DURATION_MS,
   RECORD_FILENAME,
+  clampLabelDistance,
   clampLabelFontSize,
   clampLabelPosition,
   clampNodePosition,
   clampNodeSize,
+  snapNodeToGrid,
 } from '../lib/constants'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
@@ -172,6 +175,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
+  const labelDistance = usePipelineStore((state) => state.labelDistance)
   const nodeSize = usePipelineStore((state) => state.nodeSize)
   const nodesRef = useRef(nodes)
   const edgesRef = useRef(edges)
@@ -186,6 +190,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const floorRef = useRef(floorColor)
   const labelColorRef = useRef(labelColor)
   const labelSizeRef = useRef(labelFontSize)
+  const labelDistanceRef = useRef(clampLabelDistance(labelDistance ?? DEFAULT_LABEL_DISTANCE))
   const nodeSizeRef = useRef(clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE))
   const liveNodes = useRef<Record<string, Vec3>>({})
   const liveLabels = useRef<Record<string, Vec3>>({})
@@ -204,6 +209,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     floorRef.current = floorColor
     labelColorRef.current = labelColor
     labelSizeRef.current = labelFontSize
+    labelDistanceRef.current = clampLabelDistance(labelDistance ?? DEFAULT_LABEL_DISTANCE)
     nodeSizeRef.current = clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE)
   }, [
     nodes,
@@ -219,6 +225,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     floorColor,
     labelColor,
     labelFontSize,
+    labelDistance,
     nodeSize,
   ])
 
@@ -532,10 +539,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.font = `${labelSize}px "JetBrains Mono", ui-monospace, monospace`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'top'
-        ctx.fillText(node.label, point.x, point.y + radius + 8)
+        const labelGap = 8 * labelDistanceRef.current
+        ctx.fillText(node.label, point.x, point.y + radius + labelGap)
         ctx.globalAlpha = dimmed ? 0.2 : 0.72
         ctx.font = `${Math.max(7, labelSize - 1)}px "JetBrains Mono", ui-monospace, monospace`
-        ctx.fillText(node.subtitle, point.x, point.y + radius + 8 + labelSize + 2)
+        ctx.fillText(node.subtitle, point.x, point.y + radius + labelGap + labelSize + 2)
         ctx.globalAlpha = 1
       }
 
@@ -737,7 +745,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         for (const id of nodeDrag.ids) {
           const origin = nodeDrag.origins[id]
           if (!origin) continue
-          liveNodes.current[id] = clampNodePosition([origin[0] + dx, origin[1], origin[2] + dz], nodeSizeRef.current)
+          liveNodes.current[id] = snapNodeToGrid(
+            clampNodePosition([origin[0] + dx, origin[1], origin[2] + dz], nodeSizeRef.current),
+            Boolean(usePipelineStore.getState().snapToGrid),
+          )
         }
         if (Math.hypot(dx, dz) > 0.04) nodeDrag.moved = true
         return

@@ -7,6 +7,7 @@ import {
   DEFAULT_FLOOR_COLOR,
   DEFAULT_EDITOR_WIDTH,
   DEFAULT_LABEL_COLOR,
+  DEFAULT_LABEL_DISTANCE,
   DEFAULT_LABEL_FONT_SIZE,
   DEFAULT_NODE_SIZE,
   DEFAULT_LINE_STYLE,
@@ -17,11 +18,13 @@ import {
   STORAGE_KEY,
   clampCameraView,
   clampEditorWidth,
+  clampLabelDistance,
   clampLabelFontSize,
   clampLabelPosition,
   clampNodePosition,
   clampNodeSize,
   clampSpinSpeed,
+  snapNodeToGrid,
 } from '../lib/constants'
 import { createId } from '../lib/ids'
 import {
@@ -57,6 +60,7 @@ interface PipelineState {
   floorColor: string
   labelColor: string
   labelFontSize: number
+  labelDistance: number
   nodeSize: number
   themeWindow: string
   themePanel: string
@@ -80,6 +84,7 @@ interface PipelineState {
   alertTargetId: string | null
   autoRotate: boolean
   nodeSpin: boolean
+  snapToGrid: boolean
   selectedSignal: string | null
   history: PipelineSnapshot[]
   toast: string | null
@@ -100,10 +105,12 @@ interface PipelineState {
   setAlertTargetId: (id: string | null) => void
   toggleAutoRotate: () => void
   toggleNodeSpin: () => void
+  toggleSnapToGrid: () => void
   setBackgroundColor: (color: string) => void
   setFloorColor: (color: string) => void
   setLabelColor: (color: string) => void
   setLabelFontSize: (size: number) => void
+  setLabelDistance: (distance: number) => void
   setNodeSize: (size: number) => void
   setThemeWindow: (color: string) => void
   setThemePanel: (color: string) => void
@@ -267,6 +274,7 @@ function sceneFromSnapshot(
     floorColor: string
     labelColor: string
     labelFontSize: number
+    labelDistance: number
     nodeSize: number
     themeWindow: string
     themePanel: string
@@ -282,6 +290,7 @@ function sceneFromSnapshot(
     alertTargetId: string | null
     autoRotate: boolean
     nodeSpin: boolean
+    snapToGrid: boolean
     selectedSignal: string | null
     edges: EdgeConfig[]
   },
@@ -298,6 +307,8 @@ function sceneFromSnapshot(
     labelColor: snapshot.labelColor ?? current.labelColor,
     labelFontSize:
       snapshot.labelFontSize === undefined ? current.labelFontSize : clampLabelFontSize(snapshot.labelFontSize),
+    labelDistance:
+      snapshot.labelDistance === undefined ? current.labelDistance : clampLabelDistance(snapshot.labelDistance),
     nodeSize: snapshot.nodeSize === undefined ? current.nodeSize : clampNodeSize(snapshot.nodeSize),
     themeWindow: snapshot.themeWindow ?? current.themeWindow,
     themePanel: snapshot.themePanel ?? current.themePanel,
@@ -324,6 +335,7 @@ function sceneFromSnapshot(
     })(),
     autoRotate: snapshot.autoRotate ?? current.autoRotate,
     nodeSpin: snapshot.nodeSpin ?? current.nodeSpin,
+    snapToGrid: snapshot.snapToGrid ?? current.snapToGrid,
     selectedSignal: signalStillPresent ? selectedSignal : null,
   }
 }
@@ -386,6 +398,7 @@ export const usePipelineStore = create<PipelineState>()(
         floorColor: DEFAULT_FLOOR_COLOR,
         labelColor: DEFAULT_LABEL_COLOR,
         labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+        labelDistance: DEFAULT_LABEL_DISTANCE,
         nodeSize: DEFAULT_NODE_SIZE,
         themeWindow: DEFAULT_THEME.window,
         themePanel: DEFAULT_THEME.panel,
@@ -409,6 +422,7 @@ export const usePipelineStore = create<PipelineState>()(
         alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
         autoRotate: false,
         nodeSpin: false,
+        snapToGrid: false,
         selectedSignal: null,
         history: [],
         toast: null,
@@ -479,10 +493,12 @@ export const usePipelineStore = create<PipelineState>()(
         },
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
         toggleNodeSpin: () => set({ nodeSpin: !get().nodeSpin }),
+        toggleSnapToGrid: () => set({ snapToGrid: !get().snapToGrid }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
         setFloorColor: (color) => set({ floorColor: color }),
         setLabelColor: (color) => set({ labelColor: color }),
         setLabelFontSize: (size) => set({ labelFontSize: clampLabelFontSize(size) }),
+        setLabelDistance: (distance) => set({ labelDistance: clampLabelDistance(distance) }),
         setNodeSize: (size) => set({ nodeSize: clampNodeSize(size) }),
         setThemeWindow: (color) => set({ themeWindow: color }),
         setThemePanel: (color) => set({ themePanel: color }),
@@ -610,8 +626,12 @@ export const usePipelineStore = create<PipelineState>()(
 
         moveNodes: (updates) => {
           const nodeSize = get().nodeSize
+          const snapToGrid = get().snapToGrid
           const positions = new Map(
-            updates.map((update) => [update.id, clampNodePosition(update.position, nodeSize)]),
+            updates.map((update) => [
+              update.id,
+              snapNodeToGrid(clampNodePosition(update.position, nodeSize), snapToGrid),
+            ]),
           )
           set({
             nodes: get().nodes.map((node) => {
@@ -768,6 +788,7 @@ export const usePipelineStore = create<PipelineState>()(
             floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+            labelDistance: DEFAULT_LABEL_DISTANCE,
             nodeSize: DEFAULT_NODE_SIZE,
             themeWindow: DEFAULT_THEME.window,
             themePanel: DEFAULT_THEME.panel,
@@ -789,6 +810,7 @@ export const usePipelineStore = create<PipelineState>()(
             viewMode: '3d',
             autoRotate: false,
             nodeSpin: false,
+            snapToGrid: false,
             editMode: false,
             toast: 'Restored Observability Pipeline preset.',
           })
@@ -807,6 +829,7 @@ export const usePipelineStore = create<PipelineState>()(
             floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+            labelDistance: DEFAULT_LABEL_DISTANCE,
             nodeSize: DEFAULT_NODE_SIZE,
             themeWindow: DEFAULT_THEME.window,
             themePanel: DEFAULT_THEME.panel,
@@ -826,6 +849,7 @@ export const usePipelineStore = create<PipelineState>()(
             alertTargetId: defaultAlertEndpoints(cloned.nodes).targetId,
             autoRotate: false,
             nodeSpin: false,
+            snapToGrid: false,
             editMode: false,
             toast: `Loaded ${preset.name}.`,
           })
@@ -887,6 +911,7 @@ export const usePipelineStore = create<PipelineState>()(
             floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
             labelColor: state.labelColor,
             labelFontSize: clampLabelFontSize(state.labelFontSize),
+            labelDistance: clampLabelDistance(state.labelDistance),
             nodeSize: clampNodeSize(state.nodeSize),
             themeWindow: state.themeWindow,
             themePanel: state.themePanel,
@@ -901,6 +926,7 @@ export const usePipelineStore = create<PipelineState>()(
             alertTargetId: state.alertTargetId,
             autoRotate: state.autoRotate,
             nodeSpin: state.nodeSpin,
+            snapToGrid: state.snapToGrid,
             selectedSignal: state.selectedSignal,
           }
         },
@@ -919,6 +945,7 @@ export const usePipelineStore = create<PipelineState>()(
         floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
         labelColor: isHexColor(state.labelColor) ? state.labelColor : DEFAULT_LABEL_COLOR,
         labelFontSize: clampLabelFontSize(state.labelFontSize),
+        labelDistance: clampLabelDistance(state.labelDistance),
         nodeSize: clampNodeSize(state.nodeSize),
         themeWindow: isHexColor(state.themeWindow) ? state.themeWindow : DEFAULT_THEME.window,
         themePanel: isHexColor(state.themePanel) ? state.themePanel : DEFAULT_THEME.panel,
@@ -935,6 +962,7 @@ export const usePipelineStore = create<PipelineState>()(
         alertTargetId: state.alertTargetId,
         autoRotate: state.autoRotate,
         nodeSpin: state.nodeSpin,
+        snapToGrid: state.snapToGrid,
         selectedSignal: state.selectedSignal,
       }),
       merge: (persisted, current) => {
@@ -947,6 +975,13 @@ export const usePipelineStore = create<PipelineState>()(
         const floorColor = readFloorColor(persisted) ?? derivedFloorHex(backgroundColor)
         const labelColor = readLabelColor(persisted) ?? current.labelColor
         const labelFontSize = readLabelFontSize(persisted) ?? current.labelFontSize
+        const labelDistance =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'labelDistance' in persisted &&
+          typeof (persisted as { labelDistance?: unknown }).labelDistance === 'number'
+            ? clampLabelDistance((persisted as { labelDistance: number }).labelDistance)
+            : current.labelDistance
         const nodeSize =
           typeof persisted === 'object' &&
           persisted !== null &&
@@ -980,6 +1015,7 @@ export const usePipelineStore = create<PipelineState>()(
         )
         const autoRotate = readBoolean(persisted, 'autoRotate') ?? current.autoRotate
         const nodeSpin = readBoolean(persisted, 'nodeSpin') ?? current.nodeSpin
+        const snapToGrid = readBoolean(persisted, 'snapToGrid') ?? current.snapToGrid
         const selectedSignal = readSelectedSignal(persisted)
         const signalStillPresent =
           selectedSignal && topology.edges.some((edge) => edge.signalTag === selectedSignal)
@@ -998,6 +1034,7 @@ export const usePipelineStore = create<PipelineState>()(
           floorColor,
           labelColor,
           labelFontSize,
+          labelDistance,
           nodeSize,
           themeWindow,
           themePanel,
@@ -1014,6 +1051,7 @@ export const usePipelineStore = create<PipelineState>()(
           alertTargetId: alertEndpoints.targetId,
           autoRotate,
           nodeSpin,
+          snapToGrid,
           selectedSignal:
             selectedSignal === undefined ? current.selectedSignal : signalStillPresent ? selectedSignal : null,
         }

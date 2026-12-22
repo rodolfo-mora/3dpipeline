@@ -4,8 +4,10 @@ import {
   DEFAULT_BACKGROUND_COLOR,
   DEFAULT_FLOOR_COLOR,
   DEFAULT_LABEL_COLOR,
+  DEFAULT_LABEL_DISTANCE,
   DEFAULT_LABEL_FONT_SIZE,
   DEFAULT_NODE_SIZE,
+  clampLabelDistance,
   clampLabelFontSize,
   clampNodeSize,
   FOG_DENSITY,
@@ -22,6 +24,7 @@ import {
   clampCameraView,
   clampLabelPosition,
   clampNodePosition,
+  snapNodeToGrid,
   defaultCameraView,
   RECORD_DURATION_MS,
   RECORD_FILENAME,
@@ -177,6 +180,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
   const nodeSize = usePipelineStore((state) => state.nodeSize)
+  const labelDistance = usePipelineStore((state) => state.labelDistance)
   const resolvedLabelSize = clampLabelFontSize(
     Number.isFinite(labelFontSize) ? labelFontSize : DEFAULT_LABEL_FONT_SIZE,
   )
@@ -207,6 +211,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const backgroundColorRef = useRef(backgroundColor)
   const floorColorRef = useRef(floorColor)
   const nodeSizeRef = useRef(clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE))
+  const labelDistanceRef = useRef(clampLabelDistance(labelDistance ?? DEFAULT_LABEL_DISTANCE))
   const selectNodeRef = useRef(selectNode)
   const selectNodesRef = useRef(selectNodes)
   const toggleNodeSelectionRef = useRef(toggleNodeSelection)
@@ -245,6 +250,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     backgroundColorRef.current = backgroundColor
     floorColorRef.current = floorColor
     nodeSizeRef.current = clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE)
+    labelDistanceRef.current = clampLabelDistance(labelDistance ?? DEFAULT_LABEL_DISTANCE)
     selectNodeRef.current = selectNode
     selectNodesRef.current = selectNodes
     toggleNodeSelectionRef.current = toggleNodeSelection
@@ -270,6 +276,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     backgroundColor,
     floorColor,
     nodeSize,
+    labelDistance,
     selectNode,
     selectNodes,
     toggleNodeSelection,
@@ -766,7 +773,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           label.style.opacity = '0'
           return
         }
-        projected.set(node.position[0], node.position[1] + LABEL_Y_OFFSET * nodeSizeRef.current, node.position[2])
+        projected.set(
+          node.position[0],
+          node.position[1] + LABEL_Y_OFFSET * nodeSizeRef.current * labelDistanceRef.current,
+          node.position[2],
+        )
         projected.project(camera)
         const x = THREE.MathUtils.clamp((projected.x * 0.5 + 0.5) * width, 72, width - 72)
         const y = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * height, 18, height - 36)
@@ -972,9 +983,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       nodesRef.current = nodesRef.current.map((node) => {
         const origin = drag.origins[node.id]
         if (!origin) return node
-        const position = clampNodePosition(
-          [origin[0] + delta[0], origin[1] + delta[1], origin[2] + delta[2]],
-          nodeSizeRef.current,
+        const position = snapNodeToGrid(
+          clampNodePosition(
+            [origin[0] + delta[0], origin[1] + delta[1], origin[2] + delta[2]],
+            nodeSizeRef.current,
+          ),
+          Boolean(usePipelineStore.getState().snapToGrid),
         )
         const runtime = nodeRuntimes.find((entry) => entry.id === node.id)
         runtime?.group.position.set(position[0], position[1], position[2])

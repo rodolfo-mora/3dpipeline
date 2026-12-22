@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   Square,
+  Grid3x3,
   Box,
   RotateCcw,
   Video,
@@ -47,8 +48,10 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
   const nodeSpinSpeed = usePipelineStore((state) => state.nodeSpinSpeed)
   const editMode = usePipelineStore((state) => state.editMode)
+  const snapToGrid = usePipelineStore((state) => state.snapToGrid)
   const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
   const toggleEditMode = usePipelineStore((state) => state.toggleEditMode)
+  const toggleSnapToGrid = usePipelineStore((state) => state.toggleSnapToGrid)
   const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
   const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
@@ -203,6 +206,15 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
           >
             <PanelRight size={12} />
             Edit Mode
+          </button>
+          <button
+            type="button"
+            onClick={toggleSnapToGrid}
+            aria-pressed={snapToGrid}
+            className={`${idleButton} ${snapToGrid ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
+          >
+            <Grid3x3 size={12} />
+            Snap grid
           </button>
           <button
             type="button"
