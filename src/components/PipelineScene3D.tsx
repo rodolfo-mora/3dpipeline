@@ -818,7 +818,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
       for (const runtime of nodeRuntimes) {
         if (nodeSpinRef.current) {
-          runtime.group.rotation.y += delta * 0.35 * load * nodeSpinRate
+          runtime.group.rotation.y += delta * 0.35 * nodeSpinRate
         }
         runtime.contactShadow.position.y = GRID_Y - runtime.group.position.y + 0.014
         const matchesSignal = !signal || nodeMatchesSignal(runtime.id, signal)
