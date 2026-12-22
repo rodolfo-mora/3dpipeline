@@ -12,7 +12,7 @@ import {
   clampLabelPosition,
   clampNodePosition,
 } from '../lib/constants'
-import { edgeLineStyle, edgeLineWidth, edgePacketSize } from '../lib/links'
+import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -21,6 +21,7 @@ import {
   type GroupLabel,
   type NodeConfig,
   type NodeShape,
+  type PacketShape,
   type Vec3,
 } from '../types/pipeline'
 import type { PipelineSceneHandle } from './PipelineScene3D'
@@ -43,6 +44,7 @@ interface Packet2D {
   speed: number
   t: number
   size: number
+  shape: PacketShape
 }
 
 interface NodeDrag {
@@ -113,6 +115,41 @@ function quadPoint(
     x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
     y: u * u * start.y + 2 * u * t * control.y + t * t * end.y,
   }
+}
+
+function quadTangent(
+  start: { x: number; y: number },
+  control: { x: number; y: number },
+  end: { x: number; y: number },
+  t: number,
+): { x: number; y: number } {
+  return {
+    x: 2 * (1 - t) * (control.x - start.x) + 2 * t * (end.x - control.x),
+    y: 2 * (1 - t) * (control.y - start.y) + 2 * t * (end.y - control.y),
+  }
+}
+
+function drawArrowPacket(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  radius: number,
+): void {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(angle)
+  ctx.beginPath()
+  ctx.moveTo(radius * 1.7, 0)
+  ctx.lineTo(-radius * 0.15, radius * 0.95)
+  ctx.lineTo(-radius * 0.15, radius * 0.38)
+  ctx.lineTo(-radius * 1.35, radius * 0.38)
+  ctx.lineTo(-radius * 1.35, -radius * 0.38)
+  ctx.lineTo(-radius * 0.15, -radius * 0.38)
+  ctx.lineTo(-radius * 0.15, -radius * 0.95)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
 }
 
 function drawNodeShape(
@@ -320,8 +357,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const rebuildPackets = () => {
       packets = []
-      const copies = trafficRef.current === 'high' ? HIGH_LOAD_PACKET_COPIES : 1
-      for (const edge of edgesRef.current) {
+      const state = usePipelineStore.getState()
+      const copies = state.trafficMode === 'high' ? HIGH_LOAD_PACKET_COPIES : 1
+      for (const edge of state.edges) {
         const add = (color: string, reverse: boolean, start: number) => {
           for (let index = 0; index < copies; index += 1) {
             const step = index / copies
@@ -333,6 +371,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
               speed: edge.packetSpeed,
               t: reverse ? (start - step + 1) % 1 : (start + step) % 1,
               size: edgePacketSize(edge),
+              shape: edgePacketShape(edge),
             })
           }
         }
@@ -459,9 +498,15 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         const point = quadPoint(start, control, end, packet.t)
         const radius = Math.max(2.4, packet.size * view.scale * 1.15)
         ctx.fillStyle = hexOr(packet.color, '#EDE6D9')
-        ctx.beginPath()
-        ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
-        ctx.fill()
+        if (packet.shape === 'arrow') {
+          const tangent = quadTangent(start, control, end, packet.t)
+          const direction = packet.reverse ? -1 : 1
+          drawArrowPacket(ctx, point.x, point.y, Math.atan2(tangent.y * direction, tangent.x * direction), radius)
+        } else {
+          ctx.beginPath()
+          ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
+          ctx.fill()
+        }
       }
 
       const labelSize = clampLabelFontSize(labelSizeRef.current)

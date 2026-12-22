@@ -58,6 +58,7 @@ interface PipelineState {
   themePanel: string
   themeAccent: string
   spinSpeed: number
+  nodeSpinSpeed: number
   cameraView: CameraView | null
   cameraSyncId: number
   presetId: string
@@ -72,6 +73,7 @@ interface PipelineState {
   viewMode: ViewMode
   alertActive: boolean
   autoRotate: boolean
+  nodeSpin: boolean
   selectedSignal: string | null
   history: PipelineSnapshot[]
   toast: string | null
@@ -89,6 +91,7 @@ interface PipelineState {
   setAlertActive: (active: boolean) => void
   toggleAlert: () => void
   toggleAutoRotate: () => void
+  toggleNodeSpin: () => void
   setBackgroundColor: (color: string) => void
   setFloorColor: (color: string) => void
   setLabelColor: (color: string) => void
@@ -97,6 +100,7 @@ interface PipelineState {
   setThemePanel: (color: string) => void
   setThemeAccent: (color: string) => void
   setSpinSpeed: (speed: number) => void
+  setNodeSpinSpeed: (speed: number) => void
   setCameraView: (view: CameraView) => void
   setSelectedSignal: (signal: string | null) => void
   setToast: (message: string | null) => void
@@ -187,6 +191,13 @@ function readSpinSpeed(value: unknown): number | null {
     : null
 }
 
+function readNodeSpinSpeed(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || !('nodeSpinSpeed' in value)) return null
+  return typeof value.nodeSpinSpeed === 'number' && Number.isFinite(value.nodeSpinSpeed)
+    ? clampSpinSpeed(value.nodeSpinSpeed)
+    : null
+}
+
 function readCameraView(value: unknown): CameraView | null {
   if (typeof value !== 'object' || value === null || !('cameraView' in value)) return null
   return isCameraView(value.cameraView) ? clampCameraView(value.cameraView) : null
@@ -251,12 +262,14 @@ function sceneFromSnapshot(
     themePanel: string
     themeAccent: string
     spinSpeed: number
+    nodeSpinSpeed: number
     cameraView: CameraView | null
     cameraSyncId: number
     trafficMode: TrafficMode
     viewMode: ViewMode
     alertActive: boolean
     autoRotate: boolean
+    nodeSpin: boolean
     selectedSignal: string | null
     edges: EdgeConfig[]
   },
@@ -277,12 +290,19 @@ function sceneFromSnapshot(
     themePanel: snapshot.themePanel ?? current.themePanel,
     themeAccent: snapshot.themeAccent ?? current.themeAccent,
     spinSpeed: snapshot.spinSpeed === undefined ? current.spinSpeed : clampSpinSpeed(snapshot.spinSpeed),
+    nodeSpinSpeed:
+      snapshot.nodeSpinSpeed === undefined
+        ? snapshot.spinSpeed === undefined
+          ? current.nodeSpinSpeed
+          : clampSpinSpeed(snapshot.spinSpeed)
+        : clampSpinSpeed(snapshot.nodeSpinSpeed),
     cameraView,
     cameraSyncId: snapshot.cameraView ? current.cameraSyncId + 1 : current.cameraSyncId,
     trafficMode: snapshot.trafficMode ?? current.trafficMode,
     viewMode: snapshot.viewMode ?? current.viewMode,
     alertActive: snapshot.alertActive ?? current.alertActive,
     autoRotate: snapshot.autoRotate ?? current.autoRotate,
+    nodeSpin: snapshot.nodeSpin ?? current.nodeSpin,
     selectedSignal: signalStillPresent ? selectedSignal : null,
   }
 }
@@ -349,6 +369,7 @@ export const usePipelineStore = create<PipelineState>()(
         themePanel: DEFAULT_THEME.panel,
         themeAccent: DEFAULT_THEME.accent,
         spinSpeed: DEFAULT_SPIN_SPEED,
+        nodeSpinSpeed: DEFAULT_SPIN_SPEED,
         cameraView: null,
         cameraSyncId: 0,
         presetId: OBSERVABILITY_PRESET.id,
@@ -363,6 +384,7 @@ export const usePipelineStore = create<PipelineState>()(
         viewMode: '3d',
         alertActive: false,
         autoRotate: false,
+        nodeSpin: false,
         selectedSignal: null,
         history: [],
         toast: null,
@@ -402,6 +424,7 @@ export const usePipelineStore = create<PipelineState>()(
         setAlertActive: (active) => set({ alertActive: active }),
         toggleAlert: () => set({ alertActive: !get().alertActive }),
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
+        toggleNodeSpin: () => set({ nodeSpin: !get().nodeSpin }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
         setFloorColor: (color) => set({ floorColor: color }),
         setLabelColor: (color) => set({ labelColor: color }),
@@ -410,6 +433,7 @@ export const usePipelineStore = create<PipelineState>()(
         setThemePanel: (color) => set({ themePanel: color }),
         setThemeAccent: (color) => set({ themeAccent: color }),
         setSpinSpeed: (speed) => set({ spinSpeed: clampSpinSpeed(speed) }),
+        setNodeSpinSpeed: (speed) => set({ nodeSpinSpeed: clampSpinSpeed(speed) }),
         setCameraView: (view) => set({ cameraView: clampCameraView(view) }),
         setSelectedSignal: (signal) => set({ selectedSignal: signal }),
         setToast: (message) => set({ toast: message }),
@@ -680,6 +704,7 @@ export const usePipelineStore = create<PipelineState>()(
             themePanel: DEFAULT_THEME.panel,
             themeAccent: DEFAULT_THEME.accent,
             spinSpeed: DEFAULT_SPIN_SPEED,
+            nodeSpinSpeed: DEFAULT_SPIN_SPEED,
             cameraView: null,
             cameraSyncId: get().cameraSyncId + 1,
             presetId: OBSERVABILITY_PRESET.id,
@@ -692,6 +717,7 @@ export const usePipelineStore = create<PipelineState>()(
             trafficMode: 'normal',
             viewMode: '3d',
             autoRotate: false,
+            nodeSpin: false,
             editMode: false,
             toast: 'Restored Observability Pipeline preset.',
           })
@@ -714,6 +740,7 @@ export const usePipelineStore = create<PipelineState>()(
             themePanel: DEFAULT_THEME.panel,
             themeAccent: DEFAULT_THEME.accent,
             spinSpeed: DEFAULT_SPIN_SPEED,
+            nodeSpinSpeed: DEFAULT_SPIN_SPEED,
             cameraView: null,
             cameraSyncId: get().cameraSyncId + 1,
             presetId: preset.id,
@@ -723,6 +750,7 @@ export const usePipelineStore = create<PipelineState>()(
             selectedEdgeId: null,
             selectedSignal: null,
             autoRotate: false,
+            nodeSpin: false,
             editMode: false,
             toast: `Loaded ${preset.name}.`,
           })
@@ -786,11 +814,13 @@ export const usePipelineStore = create<PipelineState>()(
             themePanel: state.themePanel,
             themeAccent: state.themeAccent,
             spinSpeed: clampSpinSpeed(state.spinSpeed),
+            nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
             cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
             trafficMode: state.trafficMode,
             viewMode: state.viewMode,
             alertActive: state.alertActive,
             autoRotate: state.autoRotate,
+            nodeSpin: state.nodeSpin,
             selectedSignal: state.selectedSignal,
           }
         },
@@ -813,6 +843,7 @@ export const usePipelineStore = create<PipelineState>()(
         themePanel: isHexColor(state.themePanel) ? state.themePanel : DEFAULT_THEME.panel,
         themeAccent: isHexColor(state.themeAccent) ? state.themeAccent : DEFAULT_THEME.accent,
         spinSpeed: clampSpinSpeed(state.spinSpeed),
+        nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
         cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
         editMode: state.editMode,
         editorWidth: clampEditorWidth(state.editorWidth),
@@ -820,6 +851,7 @@ export const usePipelineStore = create<PipelineState>()(
         viewMode: state.viewMode,
         alertActive: state.alertActive,
         autoRotate: state.autoRotate,
+        nodeSpin: state.nodeSpin,
         selectedSignal: state.selectedSignal,
       }),
       merge: (persisted, current) => {
@@ -836,6 +868,7 @@ export const usePipelineStore = create<PipelineState>()(
         const themePanel = readThemeColor(persisted, 'themePanel') ?? current.themePanel
         const themeAccent = readThemeColor(persisted, 'themeAccent') ?? current.themeAccent
         const spinSpeed = readSpinSpeed(persisted) ?? current.spinSpeed
+        const nodeSpinSpeed = readNodeSpinSpeed(persisted) ?? spinSpeed
         const cameraView = readCameraView(persisted)
         const editMode = readBoolean(persisted, 'editMode') ?? current.editMode
         const editorWidth = readEditorWidth(persisted) ?? current.editorWidth
@@ -843,6 +876,7 @@ export const usePipelineStore = create<PipelineState>()(
         const viewMode = readViewMode(persisted) ?? current.viewMode
         const alertActive = readBoolean(persisted, 'alertActive') ?? current.alertActive
         const autoRotate = readBoolean(persisted, 'autoRotate') ?? current.autoRotate
+        const nodeSpin = readBoolean(persisted, 'nodeSpin') ?? current.nodeSpin
         const selectedSignal = readSelectedSignal(persisted)
         const signalStillPresent =
           selectedSignal && topology.edges.some((edge) => edge.signalTag === selectedSignal)
@@ -865,6 +899,7 @@ export const usePipelineStore = create<PipelineState>()(
           themePanel,
           themeAccent,
           spinSpeed,
+          nodeSpinSpeed,
           cameraView,
           editMode,
           editorWidth,
@@ -872,6 +907,7 @@ export const usePipelineStore = create<PipelineState>()(
           viewMode,
           alertActive,
           autoRotate,
+          nodeSpin,
           selectedSignal:
             selectedSignal === undefined ? current.selectedSignal : signalStillPresent ? selectedSignal : null,
         }

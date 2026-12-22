@@ -54,7 +54,7 @@ export const LINE_STYLES = ['solid', 'dotted'] as const
 
 export type LineStyle = (typeof LINE_STYLES)[number]
 
-export const PACKET_SHAPES = ['sphere', 'box', 'octahedron', 'icosahedron', 'cone', 'cylinder'] as const
+export const PACKET_SHAPES = ['sphere', 'box', 'octahedron', 'icosahedron', 'cone', 'cylinder', 'arrow'] as const
 
 export type PacketShape = (typeof PACKET_SHAPES)[number]
 
@@ -123,11 +123,13 @@ export interface PipelineSnapshot {
   themePanel?: string
   themeAccent?: string
   spinSpeed?: number
+  nodeSpinSpeed?: number
   cameraView?: CameraView | null
   trafficMode?: TrafficMode
   viewMode?: ViewMode
   alertActive?: boolean
   autoRotate?: boolean
+  nodeSpin?: boolean
   selectedSignal?: string | null
 }
 

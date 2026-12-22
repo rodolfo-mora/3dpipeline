@@ -121,11 +121,18 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (value.spinSpeed !== undefined && !(typeof value.spinSpeed === 'number' && Number.isFinite(value.spinSpeed))) {
     return false
   }
+  if (
+    value.nodeSpinSpeed !== undefined &&
+    !(typeof value.nodeSpinSpeed === 'number' && Number.isFinite(value.nodeSpinSpeed))
+  ) {
+    return false
+  }
   if (value.cameraView !== undefined && value.cameraView !== null && !isCameraView(value.cameraView)) return false
   if (value.trafficMode !== undefined && !isTrafficMode(value.trafficMode)) return false
   if (value.viewMode !== undefined && !isViewMode(value.viewMode)) return false
   if (value.alertActive !== undefined && typeof value.alertActive !== 'boolean') return false
   if (value.autoRotate !== undefined && typeof value.autoRotate !== 'boolean') return false
+  if (value.nodeSpin !== undefined && typeof value.nodeSpin !== 'boolean') return false
   if (
     value.selectedSignal !== undefined &&
     value.selectedSignal !== null &&
@@ -161,11 +168,13 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       themePanel: parsed.themePanel,
       themeAccent: parsed.themeAccent,
       spinSpeed: parsed.spinSpeed,
+      nodeSpinSpeed: parsed.nodeSpinSpeed,
       cameraView: parsed.cameraView,
       trafficMode: parsed.trafficMode,
       viewMode: parsed.viewMode,
       alertActive: parsed.alertActive,
       autoRotate: parsed.autoRotate,
+      nodeSpin: parsed.nodeSpin,
       selectedSignal: parsed.selectedSignal,
     }
   }

@@ -958,7 +958,7 @@ function EdgeEditor({
         >
           {PACKET_SHAPES.map((shape) => (
             <option key={shape} value={shape}>
-              {shape}
+              {shape === 'arrow' ? 'arrowhead' : shape}
             </option>
           ))}
         </select>

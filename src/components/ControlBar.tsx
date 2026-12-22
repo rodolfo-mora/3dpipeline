@@ -40,7 +40,9 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
+  const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
+  const nodeSpinSpeed = usePipelineStore((state) => state.nodeSpinSpeed)
   const editMode = usePipelineStore((state) => state.editMode)
   const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
   const toggleEditMode = usePipelineStore((state) => state.toggleEditMode)
@@ -48,7 +50,9 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
+  const toggleNodeSpin = usePipelineStore((state) => state.toggleNodeSpin)
   const setSpinSpeed = usePipelineStore((state) => state.setSpinSpeed)
+  const setNodeSpinSpeed = usePipelineStore((state) => state.setNodeSpinSpeed)
   const resetToPreset = usePipelineStore((state) => state.resetToPreset)
   const importSnapshot = usePipelineStore((state) => state.importSnapshot)
   const exportSnapshot = usePipelineStore((state) => state.exportSnapshot)
@@ -218,6 +222,14 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
             {autoRotate ? <Pause size={12} /> : <Play size={12} />}
             {autoRotate ? 'Stop spin' : 'Start spin'}
           </button>
+          <button
+            type="button"
+            onClick={toggleNodeSpin}
+            className={`${idleButton} ${nodeSpin ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
+          >
+            {nodeSpin ? <Pause size={12} /> : <Play size={12} />}
+            {nodeSpin ? 'Stop node spin' : 'Spin nodes'}
+          </button>
           <label className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
             Spin
             <input
@@ -231,6 +243,22 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
               aria-label="Spin speed"
             />
             <span className="w-8 text-right text-[var(--theme-muted)]">{spinSpeed.toFixed(2)}x</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+            Node spin
+            <input
+              type="range"
+              min={MIN_SPIN_SPEED}
+              max={MAX_SPIN_SPEED}
+              step={0.05}
+              value={Number.isFinite(nodeSpinSpeed) ? nodeSpinSpeed : 1}
+              onChange={(event) => setNodeSpinSpeed(Number(event.target.value))}
+              className="w-16"
+              aria-label="Node spin speed"
+            />
+            <span className="w-8 text-right text-[var(--theme-muted)]">
+              {(Number.isFinite(nodeSpinSpeed) ? nodeSpinSpeed : 1).toFixed(2)}x
+            </span>
           </label>
           <div className="relative" ref={panelRef}>
             <button

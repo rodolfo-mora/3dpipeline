@@ -163,7 +163,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
+  const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
+  const nodeSpinSpeed = usePipelineStore((state) => state.nodeSpinSpeed)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
@@ -190,7 +192,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const trafficModeRef = useRef(trafficMode)
   const alertActiveRef = useRef(alertActive)
   const autoRotateRef = useRef(autoRotate)
+  const nodeSpinRef = useRef(nodeSpin)
   const spinSpeedRef = useRef(spinSpeed)
+  const nodeSpinSpeedRef = useRef(nodeSpinSpeed)
   const backgroundColorRef = useRef(backgroundColor)
   const floorColorRef = useRef(floorColor)
   const selectNodeRef = useRef(selectNode)
@@ -222,7 +226,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     trafficModeRef.current = trafficMode
     alertActiveRef.current = alertActive
     autoRotateRef.current = autoRotate
+    nodeSpinRef.current = nodeSpin
     spinSpeedRef.current = spinSpeed
+    nodeSpinSpeedRef.current = nodeSpinSpeed
     backgroundColorRef.current = backgroundColor
     floorColorRef.current = floorColor
     selectNodeRef.current = selectNode
@@ -242,7 +248,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     trafficMode,
     alertActive,
     autoRotate,
+    nodeSpin,
     spinSpeed,
+    nodeSpinSpeed,
     backgroundColor,
     floorColor,
     selectNode,
@@ -762,6 +770,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const alerting = alertActiveRef.current
 
       const spin = Number.isFinite(spinSpeedRef.current) ? spinSpeedRef.current : DEFAULT_SPIN_SPEED
+      const nodeSpinRate = Number.isFinite(nodeSpinSpeedRef.current)
+        ? nodeSpinSpeedRef.current
+        : DEFAULT_SPIN_SPEED
 
       if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !labelDrag && !marquee) {
         orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
@@ -770,8 +781,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
 
       for (const runtime of nodeRuntimes) {
-        if (autoRotateRef.current) {
-          runtime.group.rotation.y += delta * 0.35 * load * spin
+        if (nodeSpinRef.current) {
+          runtime.group.rotation.y += delta * 0.35 * load * nodeSpinRate
         }
         runtime.contactShadow.position.y = GRID_Y - runtime.group.position.y + 0.014
         const matchesSignal = !signal || nodeMatchesSignal(runtime.id, signal)

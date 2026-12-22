@@ -512,6 +512,16 @@ function createAgentGeometry(): THREE.BufferGeometry {
   return geometry
 }
 
+function createArrowGeometry(size: number): THREE.BufferGeometry {
+  const head = new THREE.ConeGeometry(size * 0.95, size * 1.8, 14)
+  head.translate(0, size * 0.7, 0)
+  const shaft = new THREE.CylinderGeometry(size * 0.28, size * 0.28, size * 1.45, 10)
+  shaft.translate(0, -size * 0.72, 0)
+  const geometry = mergeNodeGeometries([head, shaft])
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
 export function createPacketGeometry(shape: PacketShape, size: number): THREE.BufferGeometry {
   switch (shape) {
     case 'box':
@@ -524,6 +534,8 @@ export function createPacketGeometry(shape: PacketShape, size: number): THREE.Bu
       return new THREE.ConeGeometry(size * 0.85, size * 2.1, 16)
     case 'cylinder':
       return new THREE.CylinderGeometry(size * 0.7, size * 0.7, size * 1.9, 16)
+    case 'arrow':
+      return createArrowGeometry(size)
     case 'sphere':
     default:
       return new THREE.SphereGeometry(size, 18, 18)
