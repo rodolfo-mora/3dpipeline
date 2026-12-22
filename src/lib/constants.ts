@@ -5,6 +5,9 @@ export const DEFAULT_LABEL_COLOR = '#EDE6D9'
 export const DEFAULT_LABEL_FONT_SIZE = 10
 export const MIN_LABEL_FONT_SIZE = 8
 export const MAX_LABEL_FONT_SIZE = 20
+export const DEFAULT_NODE_SIZE = 1
+export const MIN_NODE_SIZE = 0.5
+export const MAX_NODE_SIZE = 1.5
 export const DEFAULT_EDITOR_WIDTH = 340
 export const MIN_EDITOR_WIDTH = 260
 export const MAX_EDITOR_WIDTH = 640
@@ -25,10 +28,22 @@ export const MIN_NODE_Y = GRID_Y + 0.64
 export const LABEL_Y_OFFSET = -1.12
 export const GROUP_LABEL_Y_OFFSET = 1.05
 
-export function clampNodePosition(position: [number, number, number]): [number, number, number] {
+export function clampNodeSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_NODE_SIZE
+  return Math.min(MAX_NODE_SIZE, Math.max(MIN_NODE_SIZE, Math.round(value * 100) / 100))
+}
+
+export function minNodeY(nodeSize = DEFAULT_NODE_SIZE): number {
+  return GRID_Y + 0.64 * clampNodeSize(nodeSize)
+}
+
+export function clampNodePosition(
+  position: [number, number, number],
+  nodeSize = DEFAULT_NODE_SIZE,
+): [number, number, number] {
   return [
     Math.min(16, Math.max(-16, position[0])),
-    Math.min(8, Math.max(MIN_NODE_Y, position[1])),
+    Math.min(8, Math.max(minNodeY(nodeSize), position[1])),
     Math.min(16, Math.max(-16, position[2])),
   ]
 }

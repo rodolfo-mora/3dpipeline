@@ -5,7 +5,9 @@ import {
   DEFAULT_FLOOR_COLOR,
   DEFAULT_LABEL_COLOR,
   DEFAULT_LABEL_FONT_SIZE,
+  DEFAULT_NODE_SIZE,
   clampLabelFontSize,
+  clampNodeSize,
   FOG_DENSITY,
   GRID_Y,
   DEFAULT_SPIN_SPEED,
@@ -68,6 +70,7 @@ interface PacketRuntime {
 interface NodeRuntime {
   id: string
   group: THREE.Group
+  visual: THREE.Group
   body: THREE.Mesh
   wire: THREE.Mesh
   contactShadow: THREE.Mesh
@@ -173,6 +176,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
+  const nodeSize = usePipelineStore((state) => state.nodeSize)
   const resolvedLabelSize = clampLabelFontSize(
     Number.isFinite(labelFontSize) ? labelFontSize : DEFAULT_LABEL_FONT_SIZE,
   )
@@ -202,6 +206,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const nodeSpinSpeedRef = useRef(nodeSpinSpeed)
   const backgroundColorRef = useRef(backgroundColor)
   const floorColorRef = useRef(floorColor)
+  const nodeSizeRef = useRef(clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE))
   const selectNodeRef = useRef(selectNode)
   const selectNodesRef = useRef(selectNodes)
   const toggleNodeSelectionRef = useRef(toggleNodeSelection)
@@ -214,6 +219,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const draggingLabelRef = useRef(false)
 
   const rebuildRef = useRef<(() => void) | null>(null)
+  const applyNodeSizeRef = useRef<(() => void) | null>(null)
   const rebuildEdgesRef = useRef<(() => void) | null>(null)
   const applyBackgroundRef = useRef<((walls: string, floor: string) => void) | null>(null)
   const applyStoredCameraRef = useRef<(() => void) | null>(null)
@@ -238,6 +244,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     nodeSpinSpeedRef.current = nodeSpinSpeed
     backgroundColorRef.current = backgroundColor
     floorColorRef.current = floorColor
+    nodeSizeRef.current = clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE)
     selectNodeRef.current = selectNode
     selectNodesRef.current = selectNodes
     toggleNodeSelectionRef.current = toggleNodeSelection
@@ -262,6 +269,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     nodeSpinSpeed,
     backgroundColor,
     floorColor,
+    nodeSize,
     selectNode,
     selectNodes,
     toggleNodeSelection,
@@ -514,6 +522,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         const group = new THREE.Group()
         group.position.set(node.position[0], node.position[1], node.position[2])
         group.userData.nodeId = node.id
+        const visual = new THREE.Group()
+        visual.scale.setScalar(nodeSizeRef.current)
 
         const geometry = createNodeGeometry(node.shape)
         const nodeColor = hexColor(node.color)
@@ -544,6 +554,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         )
         contactShadow.rotation.x = -Math.PI / 2
         contactShadow.position.y = GRID_Y - node.position[1] + 0.014
+        contactShadow.scale.set(nodeSizeRef.current, nodeSizeRef.current, 1)
         contactShadow.renderOrder = -1
 
         const wireMaterial = new THREE.MeshBasicMaterial({
@@ -556,7 +567,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         wire.scale.setScalar(1.02)
         wire.userData.nodeId = node.id
 
-        group.add(body, wire, contactShadow)
+        visual.add(body, wire)
+        group.add(visual, contactShadow)
 
         let pulseRing: THREE.Mesh | undefined
         if (node.hasPulseRing && node.id === 'otel') {
@@ -569,7 +581,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             }),
           )
           pulseRing.rotation.x = Math.PI / 2
-          group.add(pulseRing)
+          visual.add(pulseRing)
         }
 
         const alertRing = new THREE.Mesh(
@@ -581,12 +593,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           }),
         )
         alertRing.rotation.x = Math.PI / 2
-        group.add(alertRing)
+        visual.add(alertRing)
 
         nodesGroup.add(group)
         nodeRuntimes.push({
           id: node.id,
           group,
+          visual,
           body,
           wire,
           contactShadow,
@@ -694,6 +707,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       rebuildEdges()
     }
 
+    const applyNodeSize = () => {
+      const size = nodeSizeRef.current
+      for (const runtime of nodeRuntimes) {
+        runtime.visual.scale.setScalar(size)
+        runtime.contactShadow.scale.set(size, size, 1)
+      }
+    }
+
     const applyBackground = (walls: string, floorValue: string) => {
       const next = sceneBackgroundColor(walls)
       const nextFloor = sceneFloorColor(floorValue, next)
@@ -712,6 +733,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     applyBackgroundRef.current = applyBackground
     rebuildRef.current = rebuild
+    applyNodeSizeRef.current = applyNodeSize
     rebuildEdgesRef.current = rebuildEdges
     rebuild()
     resize()
@@ -744,7 +766,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           label.style.opacity = '0'
           return
         }
-        projected.set(node.position[0], node.position[1] + LABEL_Y_OFFSET, node.position[2])
+        projected.set(node.position[0], node.position[1] + LABEL_Y_OFFSET * nodeSizeRef.current, node.position[2])
         projected.project(camera)
         const x = THREE.MathUtils.clamp((projected.x * 0.5 + 0.5) * width, 72, width - 72)
         const y = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * height, 18, height - 36)
@@ -950,7 +972,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       nodesRef.current = nodesRef.current.map((node) => {
         const origin = drag.origins[node.id]
         if (!origin) return node
-        const position = clampNodePosition([origin[0] + delta[0], origin[1] + delta[1], origin[2] + delta[2]])
+        const position = clampNodePosition(
+          [origin[0] + delta[0], origin[1] + delta[1], origin[2] + delta[2]],
+          nodeSizeRef.current,
+        )
         const runtime = nodeRuntimes.find((entry) => entry.id === node.id)
         runtime?.group.position.set(position[0], position[1], position[2])
         return { ...node, position }
@@ -1290,6 +1315,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       window.clearTimeout(cameraSaveTimer)
       window.cancelAnimationFrame(frameId)
       rebuildRef.current = null
+      applyNodeSizeRef.current = null
       rebuildEdgesRef.current = null
       applyBackgroundRef.current = null
       applyStoredCameraRef.current = null
@@ -1327,6 +1353,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   useEffect(() => {
     rebuildEdgesRef.current?.()
   }, [trafficMode, alertActive, alertSourceId, alertTargetId])
+
+  useEffect(() => {
+    applyNodeSizeRef.current?.()
+  }, [nodeSize])
 
   useEffect(() => {
     applyBackgroundRef.current?.(backgroundColor, floorColor)

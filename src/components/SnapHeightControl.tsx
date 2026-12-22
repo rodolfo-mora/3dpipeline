@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MIN_NODE_Y } from '../lib/constants'
+import { minNodeY } from '../lib/constants'
 import { usePipelineStore } from '../store/usePipelineStore'
 
 export function SnapHeightControl({ compact = false }: { compact?: boolean }) {
@@ -7,6 +7,7 @@ export function SnapHeightControl({ compact = false }: { compact?: boolean }) {
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
   const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds) ?? []
   const snapSelectedToHeight = usePipelineStore((state) => state.snapSelectedToHeight)
+  const nodeSize = usePipelineStore((state) => state.nodeSize)
   const primary = nodes.find((node) => node.id === selectedNodeId)
   const [height, setHeight] = useState(() => Number((primary?.position[1] ?? 0.02).toFixed(2)))
 
@@ -20,7 +21,7 @@ export function SnapHeightControl({ compact = false }: { compact?: boolean }) {
       <div className="flex items-center gap-1.5">
         <input
           type="number"
-          min={MIN_NODE_Y}
+          min={minNodeY(nodeSize)}
           max={8}
           step={0.01}
           value={height}

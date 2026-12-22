@@ -8,6 +8,7 @@ import {
   DEFAULT_EDITOR_WIDTH,
   DEFAULT_LABEL_COLOR,
   DEFAULT_LABEL_FONT_SIZE,
+  DEFAULT_NODE_SIZE,
   DEFAULT_LINE_STYLE,
   DEFAULT_LINE_WIDTH,
   DEFAULT_PACKET_SHAPE,
@@ -19,6 +20,7 @@ import {
   clampLabelFontSize,
   clampLabelPosition,
   clampNodePosition,
+  clampNodeSize,
   clampSpinSpeed,
 } from '../lib/constants'
 import { createId } from '../lib/ids'
@@ -55,6 +57,7 @@ interface PipelineState {
   floorColor: string
   labelColor: string
   labelFontSize: number
+  nodeSize: number
   themeWindow: string
   themePanel: string
   themeAccent: string
@@ -101,6 +104,7 @@ interface PipelineState {
   setFloorColor: (color: string) => void
   setLabelColor: (color: string) => void
   setLabelFontSize: (size: number) => void
+  setNodeSize: (size: number) => void
   setThemeWindow: (color: string) => void
   setThemePanel: (color: string) => void
   setThemeAccent: (color: string) => void
@@ -263,6 +267,7 @@ function sceneFromSnapshot(
     floorColor: string
     labelColor: string
     labelFontSize: number
+    nodeSize: number
     themeWindow: string
     themePanel: string
     themeAccent: string
@@ -293,6 +298,7 @@ function sceneFromSnapshot(
     labelColor: snapshot.labelColor ?? current.labelColor,
     labelFontSize:
       snapshot.labelFontSize === undefined ? current.labelFontSize : clampLabelFontSize(snapshot.labelFontSize),
+    nodeSize: snapshot.nodeSize === undefined ? current.nodeSize : clampNodeSize(snapshot.nodeSize),
     themeWindow: snapshot.themeWindow ?? current.themeWindow,
     themePanel: snapshot.themePanel ?? current.themePanel,
     themeAccent: snapshot.themeAccent ?? current.themeAccent,
@@ -380,6 +386,7 @@ export const usePipelineStore = create<PipelineState>()(
         floorColor: DEFAULT_FLOOR_COLOR,
         labelColor: DEFAULT_LABEL_COLOR,
         labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+        nodeSize: DEFAULT_NODE_SIZE,
         themeWindow: DEFAULT_THEME.window,
         themePanel: DEFAULT_THEME.panel,
         themeAccent: DEFAULT_THEME.accent,
@@ -476,6 +483,7 @@ export const usePipelineStore = create<PipelineState>()(
         setFloorColor: (color) => set({ floorColor: color }),
         setLabelColor: (color) => set({ labelColor: color }),
         setLabelFontSize: (size) => set({ labelFontSize: clampLabelFontSize(size) }),
+        setNodeSize: (size) => set({ nodeSize: clampNodeSize(size) }),
         setThemeWindow: (color) => set({ themeWindow: color }),
         setThemePanel: (color) => set({ themePanel: color }),
         setThemeAccent: (color) => set({ themeAccent: color }),
@@ -601,7 +609,10 @@ export const usePipelineStore = create<PipelineState>()(
         },
 
         moveNodes: (updates) => {
-          const positions = new Map(updates.map((update) => [update.id, clampNodePosition(update.position)]))
+          const nodeSize = get().nodeSize
+          const positions = new Map(
+            updates.map((update) => [update.id, clampNodePosition(update.position, nodeSize)]),
+          )
           set({
             nodes: get().nodes.map((node) => {
               const position = positions.get(node.id)
@@ -622,12 +633,13 @@ export const usePipelineStore = create<PipelineState>()(
             return
           }
           pushHistory()
-          const y = clampNodePosition([0, height, 0])[1]
+          const nodeSize = get().nodeSize
+          const y = clampNodePosition([0, height, 0], nodeSize)[1]
           const selected = new Set(ids)
           set({
             nodes: get().nodes.map((node) =>
               selected.has(node.id)
-                ? { ...node, position: clampNodePosition([node.position[0], y, node.position[2]]) }
+                ? { ...node, position: clampNodePosition([node.position[0], y, node.position[2]], nodeSize) }
                 : node,
             ),
             presetId: 'custom',
@@ -756,6 +768,7 @@ export const usePipelineStore = create<PipelineState>()(
             floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+            nodeSize: DEFAULT_NODE_SIZE,
             themeWindow: DEFAULT_THEME.window,
             themePanel: DEFAULT_THEME.panel,
             themeAccent: DEFAULT_THEME.accent,
@@ -794,6 +807,7 @@ export const usePipelineStore = create<PipelineState>()(
             floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
             labelFontSize: DEFAULT_LABEL_FONT_SIZE,
+            nodeSize: DEFAULT_NODE_SIZE,
             themeWindow: DEFAULT_THEME.window,
             themePanel: DEFAULT_THEME.panel,
             themeAccent: DEFAULT_THEME.accent,
@@ -819,11 +833,12 @@ export const usePipelineStore = create<PipelineState>()(
 
         importSnapshot: (snapshot) => {
           pushHistory()
+          const nodeSize = snapshot.nodeSize === undefined ? get().nodeSize : clampNodeSize(snapshot.nodeSize)
           set({
             ...sceneFromSnapshot(snapshot, get()),
             nodes: structuredClone(snapshot.nodes).map((node) => ({
               ...node,
-              position: clampNodePosition(node.position),
+              position: clampNodePosition(node.position, nodeSize),
             })),
             edges: normalizeEdges(structuredClone(snapshot.edges)),
             groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes, {
@@ -841,11 +856,12 @@ export const usePipelineStore = create<PipelineState>()(
 
         loadSavedPipeline: (id, name, snapshot) => {
           pushHistory()
+          const nodeSize = snapshot.nodeSize === undefined ? get().nodeSize : clampNodeSize(snapshot.nodeSize)
           set({
             ...sceneFromSnapshot(snapshot, get()),
             nodes: structuredClone(snapshot.nodes).map((node) => ({
               ...node,
-              position: clampNodePosition(node.position),
+              position: clampNodePosition(node.position, nodeSize),
             })),
             edges: normalizeEdges(structuredClone(snapshot.edges)),
             groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes, {
@@ -871,6 +887,7 @@ export const usePipelineStore = create<PipelineState>()(
             floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
             labelColor: state.labelColor,
             labelFontSize: clampLabelFontSize(state.labelFontSize),
+            nodeSize: clampNodeSize(state.nodeSize),
             themeWindow: state.themeWindow,
             themePanel: state.themePanel,
             themeAccent: state.themeAccent,
@@ -902,6 +919,7 @@ export const usePipelineStore = create<PipelineState>()(
         floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
         labelColor: isHexColor(state.labelColor) ? state.labelColor : DEFAULT_LABEL_COLOR,
         labelFontSize: clampLabelFontSize(state.labelFontSize),
+        nodeSize: clampNodeSize(state.nodeSize),
         themeWindow: isHexColor(state.themeWindow) ? state.themeWindow : DEFAULT_THEME.window,
         themePanel: isHexColor(state.themePanel) ? state.themePanel : DEFAULT_THEME.panel,
         themeAccent: isHexColor(state.themeAccent) ? state.themeAccent : DEFAULT_THEME.accent,
@@ -929,6 +947,13 @@ export const usePipelineStore = create<PipelineState>()(
         const floorColor = readFloorColor(persisted) ?? derivedFloorHex(backgroundColor)
         const labelColor = readLabelColor(persisted) ?? current.labelColor
         const labelFontSize = readLabelFontSize(persisted) ?? current.labelFontSize
+        const nodeSize =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'nodeSize' in persisted &&
+          typeof (persisted as { nodeSize?: unknown }).nodeSize === 'number'
+            ? clampNodeSize((persisted as { nodeSize: number }).nodeSize)
+            : current.nodeSize
         const themeWindow = readThemeColor(persisted, 'themeWindow') ?? current.themeWindow
         const themePanel = readThemeColor(persisted, 'themePanel') ?? current.themePanel
         const themeAccent = readThemeColor(persisted, 'themeAccent') ?? current.themeAccent
@@ -962,7 +987,7 @@ export const usePipelineStore = create<PipelineState>()(
           ...current,
           nodes: topology.nodes.map((node) => ({
             ...node,
-            position: clampNodePosition(node.position),
+            position: clampNodePosition(node.position, nodeSize),
           })),
           edges: normalizeEdges(topology.edges),
           groupLabels: topology.groupLabels ?? [],
@@ -973,6 +998,7 @@ export const usePipelineStore = create<PipelineState>()(
           floorColor,
           labelColor,
           labelFontSize,
+          nodeSize,
           themeWindow,
           themePanel,
           themeAccent,

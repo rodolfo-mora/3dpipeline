@@ -119,6 +119,7 @@ export interface PipelineSnapshot {
   floorColor?: string
   labelColor?: string
   labelFontSize?: number
+  nodeSize?: number
   themeWindow?: string
   themePanel?: string
   themeAccent?: string

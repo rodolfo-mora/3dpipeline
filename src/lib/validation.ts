@@ -118,6 +118,9 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   ) {
     return false
   }
+  if (value.nodeSize !== undefined && !(typeof value.nodeSize === 'number' && Number.isFinite(value.nodeSize))) {
+    return false
+  }
   if (value.spinSpeed !== undefined && !(typeof value.spinSpeed === 'number' && Number.isFinite(value.spinSpeed))) {
     return false
   }
@@ -170,6 +173,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       floorColor: parsed.floorColor,
       labelColor: parsed.labelColor,
       labelFontSize: parsed.labelFontSize,
+      nodeSize: parsed.nodeSize,
       themeWindow: parsed.themeWindow,
       themePanel: parsed.themePanel,
       themeAccent: parsed.themeAccent,

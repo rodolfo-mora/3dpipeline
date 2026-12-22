@@ -3,10 +3,13 @@ import { useMemo, useState, type ReactNode } from 'react'
 import {
   MAX_LABEL_FONT_SIZE,
   MAX_LINE_WIDTH,
+  MAX_NODE_SIZE,
   MAX_PACKET_SIZE,
   MIN_LABEL_FONT_SIZE,
   MIN_LINE_WIDTH,
+  MIN_NODE_SIZE,
   MIN_PACKET_SIZE,
+  clampNodeSize,
 } from '../lib/constants'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { THEME_PRESETS } from '../lib/theme'
@@ -219,6 +222,8 @@ export function EditorPanel() {
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
+  const nodeSize = usePipelineStore((state) => state.nodeSize)
+  const resolvedNodeSize = clampNodeSize(Number.isFinite(nodeSize) ? nodeSize : 1)
   const themeWindow = usePipelineStore((state) => state.themeWindow)
   const themePanel = usePipelineStore((state) => state.themePanel)
   const themeAccent = usePipelineStore((state) => state.themeAccent)
@@ -242,6 +247,7 @@ export function EditorPanel() {
   const setFloorColor = usePipelineStore((state) => state.setFloorColor)
   const setLabelColor = usePipelineStore((state) => state.setLabelColor)
   const setLabelFontSize = usePipelineStore((state) => state.setLabelFontSize)
+  const setNodeSize = usePipelineStore((state) => state.setNodeSize)
   const setThemeWindow = usePipelineStore((state) => state.setThemeWindow)
   const setThemePanel = usePipelineStore((state) => state.setThemePanel)
   const setThemeAccent = usePipelineStore((state) => state.setThemeAccent)
@@ -405,6 +411,31 @@ export function EditorPanel() {
                   onChange={(event) => setLabelFontSize(Number(event.target.value))}
                   className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
                   aria-label="Node label size in pixels"
+                />
+              </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Node size">
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={MIN_NODE_SIZE}
+                  max={MAX_NODE_SIZE}
+                  step={0.05}
+                  value={resolvedNodeSize}
+                  onChange={(event) => setNodeSize(Number(event.target.value))}
+                  className="min-w-0 flex-1"
+                  aria-label="Node size"
+                />
+                <input
+                  type="number"
+                  min={MIN_NODE_SIZE}
+                  max={MAX_NODE_SIZE}
+                  step={0.05}
+                  value={resolvedNodeSize}
+                  onChange={(event) => setNodeSize(Number(event.target.value))}
+                  className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                  aria-label="Node size multiplier"
                 />
               </div>
             </CollapsibleSection>

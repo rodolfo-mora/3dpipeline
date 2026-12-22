@@ -4,6 +4,7 @@ import {
   DEFAULT_FLOOR_COLOR,
   DEFAULT_LABEL_COLOR,
   DEFAULT_LABEL_FONT_SIZE,
+  DEFAULT_NODE_SIZE,
   HIGH_LOAD_MULTIPLIER,
   HIGH_LOAD_PACKET_COPIES,
   RECORD_DURATION_MS,
@@ -11,9 +12,11 @@ import {
   clampLabelFontSize,
   clampLabelPosition,
   clampNodePosition,
+  clampNodeSize,
 } from '../lib/constants'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
+import { drawNodeSilhouette } from '../lib/nodeSilhouettes'
 import { derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -21,7 +24,6 @@ import {
   DEFAULT_RESPONSE_COLOR,
   type GroupLabel,
   type NodeConfig,
-  type NodeShape,
   type PacketShape,
   type Vec3,
 } from '../types/pipeline'
@@ -153,45 +155,6 @@ function drawArrowPacket(
   ctx.restore()
 }
 
-function drawNodeShape(
-  ctx: CanvasRenderingContext2D,
-  shape: NodeShape,
-  x: number,
-  y: number,
-  radius: number,
-): void {
-  ctx.beginPath()
-  if (shape === 'sphere' || shape === 'cylinder' || shape === 'torus') {
-    ctx.arc(x, y, radius, 0, Math.PI * 2)
-  } else if (shape === 'box' || shape === 'db') {
-    const size = radius * 1.55
-    ctx.roundRect(x - size / 2, y - size / 2, size, size, 3)
-  } else if (shape === 'cone') {
-    ctx.moveTo(x, y - radius)
-    ctx.lineTo(x + radius * 0.9, y + radius * 0.75)
-    ctx.lineTo(x - radius * 0.9, y + radius * 0.75)
-    ctx.closePath()
-  } else if (shape === 'octahedron' || shape === 'beacon') {
-    ctx.moveTo(x, y - radius)
-    ctx.lineTo(x + radius, y)
-    ctx.lineTo(x, y + radius)
-    ctx.lineTo(x - radius, y)
-    ctx.closePath()
-  } else {
-    const sides = shape === 'helm' ? 6 : 8
-    for (let index = 0; index < sides; index += 1) {
-      const angle = -Math.PI / 2 + (index * Math.PI * 2) / sides
-      const px = x + Math.cos(angle) * radius
-      const py = y + Math.sin(angle) * radius
-      if (index === 0) ctx.moveTo(px, py)
-      else ctx.lineTo(px, py)
-    }
-    ctx.closePath()
-  }
-  ctx.fill()
-  ctx.stroke()
-}
-
 export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function PipelineScene2D(_, ref) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -209,6 +172,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
+  const nodeSize = usePipelineStore((state) => state.nodeSize)
   const nodesRef = useRef(nodes)
   const edgesRef = useRef(edges)
   const labelsRef = useRef(groupLabels)
@@ -222,6 +186,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const floorRef = useRef(floorColor)
   const labelColorRef = useRef(labelColor)
   const labelSizeRef = useRef(labelFontSize)
+  const nodeSizeRef = useRef(clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE))
   const liveNodes = useRef<Record<string, Vec3>>({})
   const liveLabels = useRef<Record<string, Vec3>>({})
 
@@ -239,6 +204,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     floorRef.current = floorColor
     labelColorRef.current = labelColor
     labelSizeRef.current = labelFontSize
+    nodeSizeRef.current = clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE)
   }, [
     nodes,
     edges,
@@ -253,6 +219,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     floorColor,
     labelColor,
     labelFontSize,
+    nodeSize,
   ])
 
   useImperativeHandle(ref, () => ({
@@ -542,7 +509,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         const matchesSignal = !signal || nodeMatchesSignal(node.id, signal)
         const selectedRelated = !selected || connectedToSelection(node.id)
         const dimmed = !matchesSignal || !selectedRelated
-        const radius = NODE_RADIUS * view.scale
+        const radius = NODE_RADIUS * view.scale * nodeSizeRef.current
         ctx.globalAlpha = dimmed ? 0.28 : 1
         const nodeColor = hexOr(node.color, '#69BFE0')
         const lowContrast = colorDistance(nodeColor, background) < 48
@@ -553,7 +520,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
             ? nodeLabelColor
             : 'rgba(237,230,217,0.45)'
         ctx.lineWidth = selectedIds.includes(node.id) || lowContrast ? 2 : 1
-        drawNodeShape(ctx, node.shape, point.x, point.y, radius)
+        drawNodeSilhouette(ctx, node.shape, point.x, point.y, radius)
         if (alertRef.current && nodeShowsAlert(node, alertSourceRef.current, alertTargetRef.current)) {
           ctx.strokeStyle = '#F27570'
           ctx.lineWidth = 2
@@ -615,7 +582,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       for (const node of [...nodesRef.current].reverse()) {
         const position = nodePosition(node)
         const point = worldToScreen(position[0], position[2])
-        const radius = NODE_RADIUS * view.scale
+        const radius = NODE_RADIUS * view.scale * nodeSizeRef.current
         if ((x - point.x) ** 2 + (y - point.y) ** 2 <= (radius + 6) ** 2) return node.id
       }
       return null
@@ -770,7 +737,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         for (const id of nodeDrag.ids) {
           const origin = nodeDrag.origins[id]
           if (!origin) continue
-          liveNodes.current[id] = clampNodePosition([origin[0] + dx, origin[1], origin[2] + dz])
+          liveNodes.current[id] = clampNodePosition([origin[0] + dx, origin[1], origin[2] + dz], nodeSizeRef.current)
         }
         if (Math.hypot(dx, dz) > 0.04) nodeDrag.moved = true
         return
