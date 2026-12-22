@@ -771,7 +771,7 @@ function NodeEditor({
       <div>
         <FieldLabel>Position</FieldLabel>
         <p className="rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-2 font-mono text-[10px] leading-5 text-[var(--theme-muted)]">
-          Drag this node in the 3D scene to move it freely.
+          Drag this node in the scene to move it freely.
           <span className="mt-1 block text-[var(--theme-muted)]">
             {node.position.map((value) => value.toFixed(2)).join('  ·  ')}
           </span>

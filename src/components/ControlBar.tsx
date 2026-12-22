@@ -7,6 +7,8 @@ import {
   PanelRight,
   Pause,
   Play,
+  Square,
+  Box,
   RotateCcw,
   Video,
 } from 'lucide-react'
@@ -34,6 +36,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const [savedPipelines, setSavedPipelines] = useState<SavedPipelineSummary[]>([])
   const [panelOpen, setPanelOpen] = useState(false)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
+  const viewMode = usePipelineStore((state) => state.viewMode)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
@@ -42,6 +45,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
   const toggleEditMode = usePipelineStore((state) => state.toggleEditMode)
   const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
+  const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
   const setSpinSpeed = usePipelineStore((state) => state.setSpinSpeed)
@@ -129,7 +133,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
     if (recording) return
     const handle = sceneRef.current
     if (!handle) {
-      setToast('3D canvas is not ready to record.')
+      setToast('Scene canvas is not ready to record.')
       return
     }
     setRecording(true)
@@ -175,6 +179,14 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleViewMode}
+            className={`${idleButton} ${viewMode === '2d' ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
+          >
+            {viewMode === '2d' ? <Box size={12} /> : <Square size={12} />}
+            {viewMode === '2d' ? '3D view' : '2D view'}
+          </button>
           <button
             type="button"
             onClick={toggleEditMode}

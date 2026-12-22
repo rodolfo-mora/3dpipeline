@@ -1,6 +1,7 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { ControlBar } from './components/ControlBar'
 import { EditorPanel } from './components/EditorPanel'
+import { PipelineScene2D } from './components/PipelineScene2D'
 import { PipelineScene3D, type PipelineSceneHandle } from './components/PipelineScene3D'
 import { SignalLegend } from './components/SignalLegend'
 import { SnapHeightControl } from './components/SnapHeightControl'
@@ -10,6 +11,7 @@ import { usePipelineStore } from './store/usePipelineStore'
 
 export default function App() {
   const sceneRef = useRef<PipelineSceneHandle | null>(null)
+  const viewMode = usePipelineStore((state) => state.viewMode)
   const editMode = usePipelineStore((state) => state.editMode)
   const editorWidth = usePipelineStore((state) => state.editorWidth)
   const setEditorWidth = usePipelineStore((state) => state.setEditorWidth)
@@ -95,9 +97,11 @@ export default function App() {
             style={{ background: /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(backgroundColor) ? backgroundColor : '#070c0e' }}
           >
             <div className="absolute inset-0">
-              <PipelineScene3D ref={sceneRef} />
+              {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
               <div className="pointer-events-none absolute left-3 top-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block">
-                Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · Scroll to zoom
+                {viewMode === '2d'
+                  ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · Scroll to zoom'
+                  : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · Scroll to zoom'}
               </div>
               {alertActive && (
                 <div className="pointer-events-none absolute right-3 top-3 rounded-full border border-[#F27570]/50 bg-[#F27570]/10 px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-[#F27570]">

@@ -31,7 +31,7 @@ import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
 import { DEFAULT_THEME } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
 import { normalizeEdge, normalizeEdges } from '../lib/links'
-import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode } from '../lib/validation'
+import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode, isViewMode } from '../lib/validation'
 import type {
   CameraView,
   EdgeConfig,
@@ -40,6 +40,7 @@ import type {
   PipelineSnapshot,
   TrafficMode,
   Vec3,
+  ViewMode,
 } from '../types/pipeline'
 import { DEFAULT_RESPONSE_COLOR } from '../types/pipeline'
 
@@ -68,6 +69,7 @@ interface PipelineState {
   editMode: boolean
   editorWidth: number
   trafficMode: TrafficMode
+  viewMode: ViewMode
   alertActive: boolean
   autoRotate: boolean
   selectedSignal: string | null
@@ -82,6 +84,8 @@ interface PipelineState {
   setEditorWidth: (width: number) => void
   setTrafficMode: (mode: TrafficMode) => void
   toggleTrafficMode: () => void
+  setViewMode: (mode: ViewMode) => void
+  toggleViewMode: () => void
   setAlertActive: (active: boolean) => void
   toggleAlert: () => void
   toggleAutoRotate: () => void
@@ -199,6 +203,11 @@ function readTrafficMode(value: unknown): TrafficMode | null {
   return isTrafficMode(value.trafficMode) ? value.trafficMode : null
 }
 
+function readViewMode(value: unknown): ViewMode | null {
+  if (typeof value !== 'object' || value === null || !('viewMode' in value)) return null
+  return isViewMode(value.viewMode) ? value.viewMode : null
+}
+
 function readSelectedSignal(value: unknown): string | null | undefined {
   if (typeof value !== 'object' || value === null || !('selectedSignal' in value)) return undefined
   if (value.selectedSignal === null) return null
@@ -245,6 +254,7 @@ function sceneFromSnapshot(
     cameraView: CameraView | null
     cameraSyncId: number
     trafficMode: TrafficMode
+    viewMode: ViewMode
     alertActive: boolean
     autoRotate: boolean
     selectedSignal: string | null
@@ -270,6 +280,7 @@ function sceneFromSnapshot(
     cameraView,
     cameraSyncId: snapshot.cameraView ? current.cameraSyncId + 1 : current.cameraSyncId,
     trafficMode: snapshot.trafficMode ?? current.trafficMode,
+    viewMode: snapshot.viewMode ?? current.viewMode,
     alertActive: snapshot.alertActive ?? current.alertActive,
     autoRotate: snapshot.autoRotate ?? current.autoRotate,
     selectedSignal: signalStillPresent ? selectedSignal : null,
@@ -349,8 +360,9 @@ export const usePipelineStore = create<PipelineState>()(
         editMode: false,
         editorWidth: DEFAULT_EDITOR_WIDTH,
         trafficMode: 'normal',
+        viewMode: '3d',
         alertActive: false,
-        autoRotate: true,
+        autoRotate: false,
         selectedSignal: null,
         history: [],
         toast: null,
@@ -385,6 +397,8 @@ export const usePipelineStore = create<PipelineState>()(
         setTrafficMode: (mode) => set({ trafficMode: mode }),
         toggleTrafficMode: () =>
           set({ trafficMode: get().trafficMode === 'normal' ? 'high' : 'normal' }),
+        setViewMode: (mode) => set({ viewMode: mode }),
+        toggleViewMode: () => set({ viewMode: get().viewMode === '3d' ? '2d' : '3d' }),
         setAlertActive: (active) => set({ alertActive: active }),
         toggleAlert: () => set({ alertActive: !get().alertActive }),
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
@@ -676,7 +690,8 @@ export const usePipelineStore = create<PipelineState>()(
             selectedSignal: null,
             alertActive: false,
             trafficMode: 'normal',
-            autoRotate: true,
+            viewMode: '3d',
+            autoRotate: false,
             editMode: false,
             toast: 'Restored Observability Pipeline preset.',
           })
@@ -707,7 +722,7 @@ export const usePipelineStore = create<PipelineState>()(
             ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
-            autoRotate: true,
+            autoRotate: false,
             editMode: false,
             toast: `Loaded ${preset.name}.`,
           })
@@ -773,6 +788,7 @@ export const usePipelineStore = create<PipelineState>()(
             spinSpeed: clampSpinSpeed(state.spinSpeed),
             cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
             trafficMode: state.trafficMode,
+            viewMode: state.viewMode,
             alertActive: state.alertActive,
             autoRotate: state.autoRotate,
             selectedSignal: state.selectedSignal,
@@ -801,6 +817,7 @@ export const usePipelineStore = create<PipelineState>()(
         editMode: state.editMode,
         editorWidth: clampEditorWidth(state.editorWidth),
         trafficMode: state.trafficMode,
+        viewMode: state.viewMode,
         alertActive: state.alertActive,
         autoRotate: state.autoRotate,
         selectedSignal: state.selectedSignal,
@@ -823,6 +840,7 @@ export const usePipelineStore = create<PipelineState>()(
         const editMode = readBoolean(persisted, 'editMode') ?? current.editMode
         const editorWidth = readEditorWidth(persisted) ?? current.editorWidth
         const trafficMode = readTrafficMode(persisted) ?? current.trafficMode
+        const viewMode = readViewMode(persisted) ?? current.viewMode
         const alertActive = readBoolean(persisted, 'alertActive') ?? current.alertActive
         const autoRotate = readBoolean(persisted, 'autoRotate') ?? current.autoRotate
         const selectedSignal = readSelectedSignal(persisted)
@@ -851,6 +869,7 @@ export const usePipelineStore = create<PipelineState>()(
           editMode,
           editorWidth,
           trafficMode,
+          viewMode,
           alertActive,
           autoRotate,
           selectedSignal:

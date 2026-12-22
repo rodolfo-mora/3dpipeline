@@ -125,6 +125,7 @@ export interface PipelineSnapshot {
   spinSpeed?: number
   cameraView?: CameraView | null
   trafficMode?: TrafficMode
+  viewMode?: ViewMode
   alertActive?: boolean
   autoRotate?: boolean
   selectedSignal?: string | null
@@ -139,6 +140,8 @@ export interface PipelinePreset {
 }
 
 export type TrafficMode = 'normal' | 'high'
+
+export type ViewMode = '3d' | '2d'
 
 export interface CameraView {
   theta: number

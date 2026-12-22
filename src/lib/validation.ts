@@ -10,6 +10,7 @@ import {
   type NodeShape,
   type PipelineSnapshot,
   type TrafficMode,
+  type ViewMode,
   type Vec3,
 } from '../types/pipeline'
 import { isGroupLabel, pruneGroupLabels } from './groupLabels'
@@ -38,6 +39,10 @@ export function isCameraView(value: unknown): value is CameraView {
 
 export function isTrafficMode(value: unknown): value is TrafficMode {
   return value === 'normal' || value === 'high'
+}
+
+export function isViewMode(value: unknown): value is ViewMode {
+  return value === '3d' || value === '2d'
 }
 
 export function isVec3(value: unknown): value is Vec3 {
@@ -118,6 +123,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   }
   if (value.cameraView !== undefined && value.cameraView !== null && !isCameraView(value.cameraView)) return false
   if (value.trafficMode !== undefined && !isTrafficMode(value.trafficMode)) return false
+  if (value.viewMode !== undefined && !isViewMode(value.viewMode)) return false
   if (value.alertActive !== undefined && typeof value.alertActive !== 'boolean') return false
   if (value.autoRotate !== undefined && typeof value.autoRotate !== 'boolean') return false
   if (
@@ -157,6 +163,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       spinSpeed: parsed.spinSpeed,
       cameraView: parsed.cameraView,
       trafficMode: parsed.trafficMode,
+      viewMode: parsed.viewMode,
       alertActive: parsed.alertActive,
       autoRotate: parsed.autoRotate,
       selectedSignal: parsed.selectedSignal,
