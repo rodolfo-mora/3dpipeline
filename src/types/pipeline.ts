@@ -15,6 +15,7 @@ export const NODE_SHAPES = [
   'db',
   'cloud',
   'agent',
+  'stream',
 ] as const
 
 export type NodeShape = (typeof NODE_SHAPES)[number]

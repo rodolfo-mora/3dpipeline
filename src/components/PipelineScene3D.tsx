@@ -26,6 +26,7 @@ import {
   clampNodePosition,
   snapNodeToGrid,
   defaultCameraView,
+  REGION_IDS,
   REGION_SIZE,
   WORLD_LIMIT,
   clampRegion,
@@ -51,6 +52,7 @@ import {
   createNodeGeometry,
   createPacketGeometry,
   createSceneEnvironment,
+  contrastingLineColor,
   derivedFloorHex,
   hexColor,
   setNodeShaderTime,
@@ -186,6 +188,26 @@ function createRegionGuides(): THREE.LineSegments {
     color: 0x69bfe0,
     transparent: true,
     opacity: 0.28,
+  })
+  return new THREE.LineSegments(geometry, material)
+}
+
+const REGION_CENTER_ARM = 1.8
+
+function createRegionCenterMarks(floor: string): THREE.LineSegments {
+  const y = GRID_Y + 0.02
+  const points: number[] = []
+  for (const region of REGION_IDS) {
+    const center = regionCenter(region)
+    points.push(center.x - REGION_CENTER_ARM, y, center.z, center.x + REGION_CENTER_ARM, y, center.z)
+    points.push(center.x, y, center.z - REGION_CENTER_ARM, center.x, y, center.z + REGION_CENTER_ARM)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  const material = new THREE.LineBasicMaterial({
+    color: contrastingLineColor(floor),
+    transparent: true,
+    opacity: 0.92,
   })
   return new THREE.LineSegments(geometry, material)
 }
@@ -432,6 +454,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     scene.add(grid)
     const regionGuides = createRegionGuides()
     scene.add(regionGuides)
+    const regionCenterMarks = createRegionCenterMarks(initialFloor)
+    scene.add(regionCenterMarks)
     scene.add(key.target)
 
     const nodesGroup = new THREE.Group()
@@ -779,6 +803,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
       if (floor.material instanceof THREE.MeshStandardMaterial) {
         floor.material.color.set(nextFloor)
+      }
+      if (regionCenterMarks.material instanceof THREE.LineBasicMaterial) {
+        regionCenterMarks.material.color.set(contrastingLineColor(nextFloor))
       }
     }
 
@@ -1563,13 +1590,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       clearGroup(nodesGroup)
       clearGroup(edgesGroup)
       clearGroup(packetsGroup)
-      scene.remove(floor, grid, regionGuides, hemisphere, key, key.target, fill, rim, point, nodesGroup, edgesGroup, packetsGroup)
+      scene.remove(floor, grid, regionGuides, regionCenterMarks, hemisphere, key, key.target, fill, rim, point, nodesGroup, edgesGroup, packetsGroup)
       floor.geometry.dispose()
       if (floor.material instanceof THREE.Material) floor.material.dispose()
       grid.geometry.dispose()
       disposeGridMaterial(grid)
       regionGuides.geometry.dispose()
       if (regionGuides.material instanceof THREE.Material) regionGuides.material.dispose()
+      regionCenterMarks.geometry.dispose()
+      if (regionCenterMarks.material instanceof THREE.Material) regionCenterMarks.material.dispose()
       environmentMap.dispose()
       contactShadowMap.dispose()
       timer.dispose()

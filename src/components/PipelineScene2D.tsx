@@ -14,6 +14,7 @@ import {
   clampNodePosition,
   clampNodeSize,
   DEFAULT_REGION,
+  REGION_IDS,
   REGION_SIZE,
   WORLD_LIMIT,
   clampRegion,
@@ -32,7 +33,7 @@ import {
   recordPixelRatio,
   throwIfRecordingAborted,
 } from '../lib/sceneRecord'
-import { derivedFloorHex } from '../lib/threeScene'
+import { contrastingLineColor, derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
@@ -450,6 +451,23 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.beginPath()
         ctx.moveTo(horizontalStart.x, horizontalStart.y)
         ctx.lineTo(horizontalEnd.x, horizontalEnd.y)
+        ctx.stroke()
+      }
+      ctx.globalAlpha = 0.92
+      ctx.strokeStyle = contrastingLineColor(floor)
+      ctx.lineWidth = 1.75
+      const arm = 1.8
+      for (const region of REGION_IDS) {
+        const center = regionCenter(region)
+        const left = worldToScreen(center.x - arm, center.z)
+        const right = worldToScreen(center.x + arm, center.z)
+        const top = worldToScreen(center.x, center.z - arm)
+        const bottom = worldToScreen(center.x, center.z + arm)
+        ctx.beginPath()
+        ctx.moveTo(left.x, left.y)
+        ctx.lineTo(right.x, right.y)
+        ctx.moveTo(top.x, top.y)
+        ctx.lineTo(bottom.x, bottom.y)
         ctx.stroke()
       }
       ctx.lineWidth = 1

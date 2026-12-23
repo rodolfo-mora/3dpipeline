@@ -512,6 +512,54 @@ function createAgentGeometry(): THREE.BufferGeometry {
   return geometry
 }
 
+const STREAM_HUB = { x: -0.16, y: 0 }
+const STREAM_SATELLITES = [
+  { x: -0.16, y: 0.58 },
+  { x: -0.16, y: -0.58 },
+  { x: 0.34, y: 0.27 },
+  { x: 0.34, y: -0.27 },
+] as const
+const STREAM_HUB_OUTER = 0.27
+const STREAM_HUB_INNER = 0.125
+const STREAM_SAT_OUTER = 0.155
+const STREAM_SAT_INNER = 0.072
+const STREAM_STEM = 0.068
+
+function createStreamGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    placeNodePart(createRingShape(STREAM_HUB_OUTER, STREAM_HUB_INNER), STREAM_HUB.x, STREAM_HUB.y, 0),
+  ]
+
+  for (const satellite of STREAM_SATELLITES) {
+    const dx = satellite.x - STREAM_HUB.x
+    const dy = satellite.y - STREAM_HUB.y
+    const distance = Math.hypot(dx, dy)
+    const angle = Math.atan2(dy, dx)
+    const start = STREAM_HUB_OUTER - STREAM_STEM * 0.45
+    const end = distance - STREAM_SAT_OUTER + STREAM_STEM * 0.45
+    const length = Math.max(0.08, end - start)
+    const mid = (start + end) / 2
+    parts.push(placeNodePart(createRingShape(STREAM_SAT_OUTER, STREAM_SAT_INNER), satellite.x, satellite.y, 0))
+    parts.push(
+      placeNodePart(
+        createRoundedRectShape(length, STREAM_STEM, STREAM_STEM * 0.35),
+        STREAM_HUB.x + Math.cos(angle) * mid,
+        STREAM_HUB.y + Math.sin(angle) * mid,
+        angle,
+      ),
+    )
+  }
+
+  const geometry = mergeNodeGeometries(parts)
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
 function createArrowGeometry(size: number): THREE.BufferGeometry {
   const head = new THREE.ConeGeometry(size * 0.95, size * 1.8, 14)
   head.translate(0, size * 0.7, 0)
@@ -642,6 +690,8 @@ export function createNodeGeometry(shape: NodeShape): THREE.BufferGeometry {
       return createCloudGeometry()
     case 'agent':
       return createAgentGeometry()
+    case 'stream':
+      return createStreamGeometry()
   }
 }
 
@@ -690,6 +740,20 @@ export function floorSurfaceColor(background: string): THREE.Color {
 export function derivedFloorHex(background: string): string {
   const source = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(background) ? background : '#070c0e'
   return `#${floorSurfaceColor(source).getHexString()}`
+}
+
+const DEFAULT_FLOOR_FALLBACK = '#38484e'
+
+export function contrastingLineColor(floor: string): string {
+  const source = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(floor) ? floor : DEFAULT_FLOOR_FALLBACK
+  const hex = source.length === 4
+    ? `#${source[1]}${source[1]}${source[2]}${source[2]}${source[3]}${source[3]}`
+    : source
+  const red = Number.parseInt(hex.slice(1, 3), 16)
+  const green = Number.parseInt(hex.slice(3, 5), 16)
+  const blue = Number.parseInt(hex.slice(5, 7), 16)
+  const luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
+  return luminance > 0.52 ? '#102028' : '#F4EFE4'
 }
 
 export function createContactShadowTexture(): THREE.CanvasTexture {

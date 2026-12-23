@@ -19,6 +19,7 @@ const SHAPE_EXTENT: Record<NodeShape, number> = {
   db: 0.62,
   cloud: 0.7,
   agent: 0.8,
+  stream: 0.78,
 }
 
 const SHAPE_OFFSET: Partial<Record<NodeShape, readonly [number, number]>> = {
@@ -497,6 +498,68 @@ function drawCloud(ctx: CanvasRenderingContext2D, plot: Plot): void {
   paint(ctx, path)
 }
 
+const STREAM_HUB = { x: -0.16, y: 0 }
+const STREAM_SATELLITES = [
+  { x: -0.16, y: 0.58 },
+  { x: -0.16, y: -0.58 },
+  { x: 0.34, y: 0.27 },
+  { x: 0.34, y: -0.27 },
+] as const
+const STREAM_HUB_OUTER = 0.27
+const STREAM_HUB_INNER = 0.125
+const STREAM_SAT_OUTER = 0.155
+const STREAM_SAT_INNER = 0.072
+const STREAM_STEM = 0.068
+
+function drawRing(
+  ctx: CanvasRenderingContext2D,
+  plot: Plot,
+  cx: number,
+  cy: number,
+  outer: number,
+  inner: number,
+): void {
+  const path = new Path2D()
+  circle(path, plot, cx, cy, outer)
+  circle(path, plot, cx, cy, inner, true)
+  paint(ctx, path)
+}
+
+function drawStream(ctx: CanvasRenderingContext2D, plot: Plot): void {
+  const left = STREAM_HUB.x - STREAM_HUB_OUTER
+  const right = Math.max(...STREAM_SATELLITES.map((satellite) => satellite.x + STREAM_SAT_OUTER))
+  const top = Math.max(...STREAM_SATELLITES.map((satellite) => satellite.y + STREAM_SAT_OUTER))
+  const bottom = Math.min(...STREAM_SATELLITES.map((satellite) => satellite.y - STREAM_SAT_OUTER))
+  const centered = plotterFrom(plot, (left + right) / 2, (top + bottom) / 2)
+
+  drawRing(ctx, centered, STREAM_HUB.x, STREAM_HUB.y, STREAM_HUB_OUTER, STREAM_HUB_INNER)
+
+  for (const satellite of STREAM_SATELLITES) {
+    const dx = satellite.x - STREAM_HUB.x
+    const dy = satellite.y - STREAM_HUB.y
+    const distance = Math.hypot(dx, dy)
+    const angle = Math.atan2(dy, dx)
+    const start = STREAM_HUB_OUTER - STREAM_STEM * 0.45
+    const end = distance - STREAM_SAT_OUTER + STREAM_STEM * 0.45
+    const length = Math.max(0.08, end - start)
+    const mid = (start + end) / 2
+    const stem = new Path2D()
+    roundedRect(
+      stem,
+      rotated(centered, STREAM_HUB.x + Math.cos(angle) * mid, STREAM_HUB.y + Math.sin(angle) * mid, angle),
+      length,
+      STREAM_STEM,
+      STREAM_STEM * 0.35,
+    )
+    paint(ctx, stem)
+    drawRing(ctx, centered, satellite.x, satellite.y, STREAM_SAT_OUTER, STREAM_SAT_INNER)
+  }
+}
+
+function plotterFrom(plot: Plot, offsetX: number, offsetY: number): Plot {
+  return (x, y) => plot(x - offsetX, y - offsetY)
+}
+
 function drawAgent(ctx: CanvasRenderingContext2D, plot: Plot): void {
   const head = new Path2D()
   roundedRect(head, rotated(plot, 0, 0.16, 0), 0.68, 0.52, 0.14)
@@ -588,5 +651,8 @@ export function drawNodeSilhouette(
       return
     case 'agent':
       drawAgent(ctx, plot)
+      return
+    case 'stream':
+      drawStream(ctx, plot)
   }
 }
