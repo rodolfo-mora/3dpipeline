@@ -64,6 +64,7 @@ import {
   type EdgeConfig,
   type ExportFormat,
   type ExportQuality,
+  type NodeConfig,
   type PacketShape,
   type Vec3,
 } from '../types/pipeline'
@@ -250,6 +251,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const labelFontSize = usePipelineStore((state) => state.labelFontSize)
   const nodeSize = usePipelineStore((state) => state.nodeSize)
   const labelDistance = usePipelineStore((state) => state.labelDistance)
+  const nodeVisualKey = nodeVisualSignature(nodes)
   const resolvedLabelSize = clampLabelFontSize(
     Number.isFinite(labelFontSize) ? labelFontSize : DEFAULT_LABEL_FONT_SIZE,
   )
@@ -590,12 +592,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     const rebuildNodes = () => {
+      const previousRotations = new Map(nodeRuntimes.map((runtime) => [runtime.id, runtime.group.rotation.y]))
       clearGroup(nodesGroup)
       nodeRuntimes.length = 0
 
       for (const node of nodesRef.current) {
         const group = new THREE.Group()
         group.position.set(node.position[0], node.position[1], node.position[2])
+        group.rotation.y = previousRotations.get(node.id) ?? 0
         group.userData.nodeId = node.id
         const visual = new THREE.Group()
         visual.scale.setScalar(nodeSizeRef.current)
@@ -1610,7 +1614,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   useEffect(() => {
     if (draggingNodeRef.current) return
     rebuildRef.current?.()
-  }, [nodes, edges])
+  }, [nodeVisualKey, edges])
 
   useEffect(() => {
     rebuildEdgesRef.current?.()
@@ -1712,6 +1716,22 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     </div>
   )
 })
+
+function nodeVisualSignature(nodes: NodeConfig[]): string {
+  return nodes
+    .map((node) =>
+      [
+        node.id,
+        node.shape,
+        node.color,
+        node.hasPulseRing ? '1' : '0',
+        node.position[0],
+        node.position[1],
+        node.position[2],
+      ].join(':'),
+    )
+    .join('|')
+}
 
 const PACKET_AXIS = new THREE.Vector3(0, 1, 0)
 
