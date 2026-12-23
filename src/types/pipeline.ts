@@ -128,6 +128,9 @@ export interface PipelineSnapshot {
   nodeSpinSpeed?: number
   cameraView?: CameraView | null
   activeRegion?: number
+  animationStops?: number[]
+  animationLoop?: boolean
+  animationDuration?: number
   trafficMode?: TrafficMode
   viewMode?: ViewMode
   alertActive?: boolean

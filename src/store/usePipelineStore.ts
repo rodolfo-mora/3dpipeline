@@ -33,6 +33,12 @@ import {
   regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
+import {
+  DEFAULT_ANIMATION_DURATION,
+  MAX_ANIMATION_STOPS,
+  clampAnimationDuration,
+  clampAnimationStops,
+} from '../lib/regionAnimation'
 import { createId } from '../lib/ids'
 import {
   defaultGroupLabelPosition,
@@ -87,6 +93,14 @@ interface PipelineState {
   cameraView: CameraView | null
   cameraSyncId: number
   activeRegion: number
+  animationStops: number[]
+  animationLoop: boolean
+  animationDuration: number
+  animationPlaying: boolean
+  animationStartedAt: number
+  animationPlaybackLoop: boolean
+  animationOrigin: { x: number; z: number }
+  liveViewOrigin: { x: number; z: number }
   presetId: string
   savedPipelineId: string | null
   savedPipelineName: string | null
@@ -144,6 +158,17 @@ interface PipelineState {
   setNodeSpinSpeed: (speed: number) => void
   setCameraView: (view: CameraView) => void
   jumpToRegion: (region: number) => void
+  setLiveViewOrigin: (origin: { x: number; z: number }) => void
+  addAnimationStop: (region: number) => void
+  removeAnimationStop: (index: number) => void
+  removeLastAnimationStop: () => void
+  clearAnimationStops: () => void
+  setAnimationLoop: (loop: boolean) => void
+  setAnimationDuration: (duration: number) => void
+  playRegionAnimation: (options?: { loop?: boolean }) => void
+  stopRegionAnimation: () => void
+  finishRegionAnimation: () => void
+  setAnimationRegion: (region: number) => void
   setSelectedSignal: (signal: string | null) => void
   setToast: (message: string | null) => void
   addNode: () => void
@@ -310,6 +335,9 @@ function sceneFromSnapshot(
     cameraView: CameraView | null
     cameraSyncId: number
     activeRegion: number
+    animationStops: number[]
+    animationLoop: boolean
+    animationDuration: number
     trafficMode: TrafficMode
     viewMode: ViewMode
     alertActive: boolean
@@ -356,6 +384,15 @@ function sceneFromSnapshot(
     cameraView,
     cameraSyncId: snapshot.cameraView || snapshot.activeRegion !== undefined ? current.cameraSyncId + 1 : current.cameraSyncId,
     activeRegion,
+    animationStops:
+      snapshot.animationStops === undefined ? current.animationStops : clampAnimationStops(snapshot.animationStops),
+    animationLoop: snapshot.animationLoop ?? current.animationLoop,
+    animationDuration:
+      snapshot.animationDuration === undefined
+        ? current.animationDuration
+        : clampAnimationDuration(snapshot.animationDuration),
+    animationPlaying: false,
+    animationPlaybackLoop: false,
     trafficMode: snapshot.trafficMode ?? current.trafficMode,
     viewMode: snapshot.viewMode ?? current.viewMode,
     alertActive: snapshot.alertActive ?? current.alertActive,
@@ -456,6 +493,14 @@ export const usePipelineStore = create<PipelineState>()(
         cameraView: null,
         cameraSyncId: 0,
         activeRegion: DEFAULT_REGION,
+        animationStops: [],
+        animationLoop: false,
+        animationDuration: DEFAULT_ANIMATION_DURATION,
+        animationPlaying: false,
+        animationStartedAt: 0,
+        animationPlaybackLoop: false,
+        animationOrigin: { x: 0, z: 0 },
+        liveViewOrigin: { x: 0, z: 0 },
         presetId: OBSERVABILITY_PRESET.id,
         savedPipelineId: null,
         savedPipelineName: null,
@@ -564,11 +609,91 @@ export const usePipelineStore = create<PipelineState>()(
         setCameraView: (view) => set({ cameraView: clampCameraView(view) }),
         jumpToRegion: (region) => {
           const activeRegion = clampRegion(region)
+          const center = regionCenter(activeRegion)
           set({
             activeRegion,
             cameraView: cameraForRegion(get().cameraView, activeRegion),
             cameraSyncId: get().cameraSyncId + 1,
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+            liveViewOrigin: { x: center.x, z: center.z },
           })
+        },
+        setLiveViewOrigin: (origin) => set({ liveViewOrigin: { x: origin.x, z: origin.z } }),
+        addAnimationStop: (region) => {
+          const next = clampRegion(region)
+          const stops = get().animationStops
+          if (stops[stops.length - 1] === next) return
+          if (stops.length >= MAX_ANIMATION_STOPS) {
+            set({ toast: `A path can include up to ${MAX_ANIMATION_STOPS} regions.` })
+            return
+          }
+          const animationStops = clampAnimationStops([...stops, next])
+          set({ animationStops })
+        },
+        removeAnimationStop: (index) => {
+          const stops = get().animationStops
+          if (!Number.isInteger(index) || index < 0 || index >= stops.length) return
+          set({ animationStops: clampAnimationStops(stops.filter((_, stopIndex) => stopIndex !== index)) })
+        },
+        removeLastAnimationStop: () => set({ animationStops: get().animationStops.slice(0, -1) }),
+        clearAnimationStops: () =>
+          set({
+            animationStops: [],
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+          }),
+        setAnimationLoop: (loop) => set({ animationLoop: loop }),
+        setAnimationDuration: (duration) => set({ animationDuration: clampAnimationDuration(duration) }),
+        playRegionAnimation: (options) => {
+          const stops = clampAnimationStops(get().animationStops)
+          if (stops.length < 2) {
+            set({ toast: 'Add at least two regions to play an animation.' })
+            return
+          }
+          const origin = get().liveViewOrigin
+          set({
+            animationStops: stops,
+            animationPlaying: true,
+            animationStartedAt: performance.now(),
+            animationPlaybackLoop: options?.loop ?? get().animationLoop,
+            animationOrigin: { x: origin.x, z: origin.z },
+          })
+        },
+        stopRegionAnimation: () => {
+          if (!get().animationPlaying) return
+          const region = clampRegion(get().activeRegion)
+          const center = regionCenter(region)
+          set({
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+            cameraView: cameraForRegion(get().cameraView, region),
+            cameraSyncId: get().cameraSyncId + 1,
+            liveViewOrigin: { x: center.x, z: center.z },
+          })
+        },
+        finishRegionAnimation: () => {
+          if (!get().animationPlaying) return
+          if (get().animationPlaybackLoop) {
+            set({ animationStartedAt: performance.now() })
+            return
+          }
+          const stops = get().animationStops
+          const region = clampRegion(stops[stops.length - 1] ?? get().activeRegion)
+          const center = regionCenter(region)
+          set({
+            activeRegion: region,
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+            cameraView: cameraForRegion(get().cameraView, region),
+            cameraSyncId: get().cameraSyncId + 1,
+            liveViewOrigin: { x: center.x, z: center.z },
+          })
+        },
+        setAnimationRegion: (region) => {
+          const activeRegion = clampRegion(region)
+          if (get().activeRegion === activeRegion) return
+          set({ activeRegion })
         },
         setSelectedSignal: (signal) => set({ selectedSignal: signal }),
         setToast: (message) => set({ toast: message }),
@@ -870,6 +995,12 @@ export const usePipelineStore = create<PipelineState>()(
             cameraView: null,
             cameraSyncId: get().cameraSyncId + 1,
             activeRegion: DEFAULT_REGION,
+            animationStops: [],
+            animationLoop: false,
+            animationDuration: DEFAULT_ANIMATION_DURATION,
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+            liveViewOrigin: { x: 0, z: 0 },
             presetId: OBSERVABILITY_PRESET.id,
             savedPipelineId: null,
             savedPipelineName: null,
@@ -992,6 +1123,9 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
             cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
             activeRegion: clampRegion(state.activeRegion),
+            animationStops: clampAnimationStops(state.animationStops),
+            animationLoop: state.animationLoop,
+            animationDuration: clampAnimationDuration(state.animationDuration),
             trafficMode: state.trafficMode,
             viewMode: state.viewMode,
             alertActive: state.alertActive,
@@ -1027,6 +1161,10 @@ export const usePipelineStore = create<PipelineState>()(
         nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
         cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
         activeRegion: clampRegion(state.activeRegion),
+        animationStops: clampAnimationStops(state.animationStops),
+        animationLoop: state.animationLoop,
+        animationDuration: clampAnimationDuration(state.animationDuration),
+        animationPlaying: false,
         editMode: state.editMode,
         editorWidth: clampEditorWidth(state.editorWidth),
         toolbarVisible: state.toolbarVisible,
@@ -1100,6 +1238,21 @@ export const usePipelineStore = create<PipelineState>()(
           isRecordDuration((persisted as { recordDuration?: unknown }).recordDuration)
             ? (persisted as { recordDuration: RecordDuration }).recordDuration
             : current.recordDuration
+        const animationStops =
+          typeof persisted === 'object' && persisted !== null && 'animationStops' in persisted
+            ? clampAnimationStops((persisted as { animationStops?: unknown }).animationStops)
+            : current.animationStops
+        const animationLoop =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'animationLoop' in persisted &&
+          typeof (persisted as { animationLoop?: unknown }).animationLoop === 'boolean'
+            ? (persisted as { animationLoop: boolean }).animationLoop
+            : current.animationLoop
+        const animationDuration =
+          typeof persisted === 'object' && persisted !== null && 'animationDuration' in persisted
+            ? clampAnimationDuration((persisted as { animationDuration?: unknown }).animationDuration)
+            : current.animationDuration
         const alertActive = readBoolean(persisted, 'alertActive') ?? current.alertActive
         const persistedSource =
           typeof persisted === 'object' && persisted !== null && 'alertSourceId' in persisted
@@ -1144,6 +1297,15 @@ export const usePipelineStore = create<PipelineState>()(
           nodeSpinSpeed,
           cameraView,
           activeRegion,
+          animationStops,
+          animationLoop,
+          animationDuration,
+          animationPlaying: false,
+          animationPlaybackLoop: false,
+          liveViewOrigin: {
+            x: cameraView?.targetX ?? regionCenter(activeRegion).x,
+            z: cameraView?.targetZ ?? regionCenter(activeRegion).z,
+          },
           editMode,
           editorWidth,
           toolbarVisible,

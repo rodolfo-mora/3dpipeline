@@ -1,6 +1,6 @@
 import { GIFEncoder, applyPalette, quantize } from 'gifenc'
 import { GIF_FPS, RECORD_FPS } from './constants'
-import type { ExportFormat, ExportQuality, RecordDuration } from '../types/pipeline'
+import type { ExportFormat, ExportQuality } from '../types/pipeline'
 
 export const REGULAR_RECORD_BITRATE = 2_500_000
 export const HIGH_RECORD_BITRATE = 16_000_000
@@ -47,11 +47,13 @@ export function exportQualitySettings(quality: ExportQuality): {
 
 export function recordFilename(
   quality: ExportQuality,
-  duration: RecordDuration,
+  duration: number,
   format: ExportFormat = 'webm',
+  animation = false,
 ): string {
   const qualitySuffix = quality === 'regular' ? '' : `-${quality}`
-  return `pipeline-3d${qualitySuffix}-${duration}s.${format}`
+  const kind = animation ? '-animation' : ''
+  return `pipeline-3d${qualitySuffix}${kind}-${Math.max(1, Math.round(duration))}s.${format}`
 }
 
 export function imageFilename(quality: ExportQuality): string {
@@ -158,8 +160,9 @@ export function exportCanvasPng(canvas: HTMLCanvasElement, quality: ExportQualit
 export function recordCanvasVideo(
   canvas: HTMLCanvasElement,
   quality: ExportQuality,
-  duration: RecordDuration,
+  duration: number,
   signal?: AbortSignal,
+  animation = false,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -172,7 +175,7 @@ export function recordCanvasVideo(
     }
 
     const settings = exportQualitySettings(quality)
-    const filename = recordFilename(quality, duration)
+    const filename = recordFilename(quality, duration, 'webm', animation)
     const mimeType = pickRecorderMime()
     const stream = canvas.captureStream(RECORD_FPS)
     const recorder = mimeType
@@ -236,19 +239,20 @@ export function recordCanvasVideo(
 export async function recordCanvasGif(
   canvas: HTMLCanvasElement,
   quality: ExportQuality,
-  duration: RecordDuration,
+  duration: number,
   signal?: AbortSignal,
+  animation = false,
 ): Promise<string> {
   throwIfRecordingAborted(signal)
   if (canvas.width <= 0 || canvas.height <= 0) {
     throw new Error('Scene canvas is not ready to record.')
   }
 
-  const filename = recordFilename(quality, duration, 'gif')
+  const filename = recordFilename(quality, duration, 'gif', animation)
   const frameSize = gifFrameSize(canvas.width, canvas.height, quality)
   const scratch = document.createElement('canvas')
   const encoder = GIFEncoder()
-  const frameCount = duration * GIF_FPS
+  const frameCount = Math.max(1, Math.round(duration * GIF_FPS))
   const delay = 1000 / GIF_FPS
   const started = performance.now()
 

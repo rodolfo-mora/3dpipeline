@@ -31,6 +31,7 @@ import {
   clampRegion,
   regionCenter,
 } from '../lib/constants'
+import { sampleRegionAnimation } from '../lib/regionAnimation'
 import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { paintSceneWithLabels } from '../lib/overlayCapture'
@@ -62,7 +63,6 @@ import {
   type ExportFormat,
   type ExportQuality,
   type PacketShape,
-  type RecordDuration,
   type Vec3,
 } from '../types/pipeline'
 
@@ -77,9 +77,10 @@ function sceneFloorColor(value: string, background: string): string {
 export interface PipelineSceneHandle {
   recordScene: (
     quality: ExportQuality,
-    duration: RecordDuration,
+    duration: number,
     signal?: AbortSignal,
     format?: ExportFormat,
+    animation?: boolean,
   ) => Promise<string>
   exportImage: (quality: ExportQuality) => Promise<string>
 }
@@ -200,9 +201,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const recordSceneRef = useRef<
     | ((
         quality: ExportQuality,
-        duration: RecordDuration,
+        duration: number,
         signal?: AbortSignal,
         format?: ExportFormat,
+        animation?: boolean,
       ) => Promise<string>)
     | null
   >(null)
@@ -333,10 +335,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   ])
 
   useImperativeHandle(ref, () => ({
-    recordScene: (quality, duration, signal, format) => {
+    recordScene: (quality, duration, signal, format, animation) => {
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('3D canvas is not ready.'))
-      return record(quality, duration, signal, format)
+      return record(quality, duration, signal, format, animation)
     },
     exportImage: (quality) => {
       const exportImage = exportImageRef.current
@@ -498,6 +500,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
     let cameraSaveTimer = 0
     let lastCameraSave = 0
+    const animationPlayback = { active: false, baseRadius: orbit.radius }
     const applyOrbit = () => {
       applyCamera(camera, orbit)
       key.position.set(orbit.targetX + 6.5, 15, orbit.targetZ + 8.5)
@@ -517,6 +520,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           targetX: orbit.targetX,
           targetZ: orbit.targetZ,
         })
+        usePipelineStore.getState().setLiveViewOrigin({ x: orbit.targetX, z: orbit.targetZ })
       }
       window.clearTimeout(cameraSaveTimer)
       if (immediate) {
@@ -538,6 +542,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.targetZ = center.z
       applyOrbit()
       lastCameraSave = performance.now()
+      usePipelineStore.getState().setLiveViewOrigin({ x: orbit.targetX, z: orbit.targetZ })
     }
     applyStoredCameraRef.current = applyStoredCamera
     const unsubscribeCamera = usePipelineStore.subscribe((state, previous) => {
@@ -860,10 +865,36 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         ? nodeSpinSpeedRef.current
         : DEFAULT_SPIN_SPEED
 
-      if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !labelDrag && !marquee) {
-        orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
+      const animationState = usePipelineStore.getState()
+      if (animationState.animationPlaying) {
+        if (!animationPlayback.active) {
+          animationPlayback.active = true
+          animationPlayback.baseRadius = orbit.radius
+        }
+        const sample = sampleRegionAnimation(
+          animationState.animationStops,
+          animationState.animationOrigin,
+          (performance.now() - animationState.animationStartedAt) / 1000,
+          animationState.animationPlaybackLoop,
+          animationState.animationDuration,
+        )
+        orbit.targetX = sample.x
+        orbit.targetZ = sample.z
+        orbit.radius = THREE.MathUtils.clamp(
+          animationPlayback.baseRadius + sample.travel * 10,
+          MIN_CAMERA_RADIUS,
+          MAX_CAMERA_RADIUS,
+        )
         applyOrbit()
-        if (performance.now() - lastCameraSave > 1200) saveCameraView()
+        animationState.setAnimationRegion(sample.region)
+        if (sample.done) animationState.finishRegionAnimation()
+      } else {
+        animationPlayback.active = false
+        if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !labelDrag && !marquee) {
+          orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
+          applyOrbit()
+          if (performance.now() - lastCameraSave > 1200) saveCameraView()
+        }
       }
 
       for (const runtime of nodeRuntimes) {
@@ -980,7 +1011,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         window.requestAnimationFrame(() => resolve())
       })
 
-    recordSceneRef.current = async (quality, duration, signal, format = 'webm') => {
+    recordSceneRef.current = async (quality, duration, signal, format = 'webm', animation = false) => {
       const paintRecordFrame = paintRecordFrameRef.current
       if (!paintRecordFrame) throw new Error('3D canvas is not ready.')
       throwIfRecordingAborted(signal)
@@ -1031,8 +1062,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
         recordCanvasRef.current = composite
         paintRecordFrame()
-        if (format === 'gif') return await recordCanvasGif(composite, quality, duration, signal)
-        return await recordCanvasVideo(composite, quality, duration, signal)
+        if (format === 'gif') return await recordCanvasGif(composite, quality, duration, signal, animation)
+        return await recordCanvasVideo(composite, quality, duration, signal, animation)
       } finally {
         recordCanvasRef.current = null
         renderer.setPixelRatio(previousRatio)
@@ -1285,6 +1316,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       nodeDrag = null
       draggingNodeRef.current = false
       if (event.altKey || event.button === 2) {
+        usePipelineStore.getState().stopRegionAnimation()
         orbit.dragging = true
         canvas.style.cursor = 'grabbing'
         return
@@ -1425,6 +1457,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
+      usePipelineStore.getState().stopRegionAnimation()
       orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.012, MIN_CAMERA_RADIUS, MAX_CAMERA_RADIUS)
       applyOrbit()
       saveCameraView()
@@ -1441,6 +1474,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (first && second) {
           orbit.pinchDistance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)
         }
+        usePipelineStore.getState().stopRegionAnimation()
         orbit.dragging = false
         nodeDrag = null
         labelDrag = null

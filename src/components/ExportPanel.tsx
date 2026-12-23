@@ -1,5 +1,6 @@
-import { Camera, Download, FolderOpen, Image, RotateCcw, Square, Video } from 'lucide-react'
+import { Camera, Clapperboard, Download, FolderOpen, Image, RotateCcw, Square, Video } from 'lucide-react'
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import { animationDurationSeconds } from '../lib/regionAnimation'
 import { isRecordingAborted } from '../lib/sceneRecord'
 import { parsePipelineJson } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -27,6 +28,11 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
   const importSnapshot = usePipelineStore((state) => state.importSnapshot)
   const exportSnapshot = usePipelineStore((state) => state.exportSnapshot)
   const setToast = usePipelineStore((state) => state.setToast)
+  const animationStops = usePipelineStore((state) => state.animationStops)
+  const animationDuration = usePipelineStore((state) => state.animationDuration)
+  const liveViewOrigin = usePipelineStore((state) => state.liveViewOrigin)
+  const playRegionAnimation = usePipelineStore((state) => state.playRegionAnimation)
+  const stopRegionAnimation = usePipelineStore((state) => state.stopRegionAnimation)
 
   const exportJson = () => {
     const snapshot = exportSnapshot()
@@ -95,6 +101,49 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
 
   const abortRecording = () => {
     abortRef.current?.abort()
+    stopRegionAnimation()
+  }
+
+  const recordAnimation = async () => {
+    if (recording) return
+    const handle = sceneRef.current
+    if (!handle) {
+      setToast('Scene canvas is not ready to record.')
+      return
+    }
+    if (animationStops.length < 2) {
+      setToast('Add at least two regions to record an animation.')
+      return
+    }
+    const duration = Math.max(1, animationDurationSeconds(animationStops, liveViewOrigin, false, animationDuration))
+    const controller = new AbortController()
+    abortRef.current = controller
+    setRecording(true)
+    const qualityLabel = exportQuality === 'regular' ? '' : ` ${exportQuality}`
+    const formatLabel = exportFormat === 'gif' ? 'GIF' : 'WebM'
+    setToast(`Recording animation${qualityLabel} ${formatLabel}…`)
+    playRegionAnimation({ loop: false })
+    try {
+      const filename = await handle.recordScene(
+        exportQuality,
+        duration,
+        controller.signal,
+        exportFormat,
+        true,
+      )
+      setToast(`Downloaded ${filename}`)
+    } catch (error) {
+      const message = isRecordingAborted(error)
+        ? 'Recording aborted.'
+        : error instanceof Error
+          ? error.message
+          : 'Recording failed.'
+      setToast(message)
+    } finally {
+      stopRegionAnimation()
+      if (abortRef.current === controller) abortRef.current = null
+      setRecording(false)
+    }
   }
 
   const exportImage = async () => {
@@ -240,6 +289,16 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
           : exportFormat === 'gif'
             ? `Export GIF ${recordDuration}s`
             : `Record ${recordDuration}s`}
+      </button>
+      <button
+        type="button"
+        onClick={() => void recordAnimation()}
+        disabled={recording || exportingImage || animationStops.length < 2}
+        className={panelButton}
+        title="Record the camera path across the animation regions"
+      >
+        <Clapperboard size={12} />
+        {recording ? 'Recording…' : 'Record animation'}
       </button>
       {recording && (
         <button

@@ -20,6 +20,7 @@ import {
   regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
+import { sampleRegionAnimation } from '../lib/regionAnimation'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { drawNodeSilhouette } from '../lib/nodeSilhouettes'
@@ -39,7 +40,6 @@ import {
   type ExportFormat,
   type ExportQuality,
   type GroupLabel,
-  type RecordDuration,
   type NodeConfig,
   type PacketShape,
   type Vec3,
@@ -163,9 +163,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const recordSceneRef = useRef<
     | ((
         quality: ExportQuality,
-        duration: RecordDuration,
+        duration: number,
         signal?: AbortSignal,
         format?: ExportFormat,
+        animation?: boolean,
       ) => Promise<string>)
     | null
   >(null)
@@ -238,10 +239,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   ])
 
   useImperativeHandle(ref, () => ({
-    recordScene: (quality, duration, signal, format) => {
+    recordScene: (quality, duration, signal, format, animation) => {
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('2D canvas is not ready.'))
-      return record(quality, duration, signal, format)
+      return record(quality, duration, signal, format, animation)
     },
     exportImage: (quality) => {
       const exportImage = exportImageRef.current
@@ -272,6 +273,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     let panLastX = 0
     let panLastY = 0
     let lastTs = performance.now()
+    const animationPlayback = { active: false, baseScale: 28 }
 
     const nodePosition = (node: NodeConfig): Vec3 => liveNodes.current[node.id] ?? node.position
     const labelPosition = (label: GroupLabel): Vec3 => liveLabels.current[label.id] ?? label.position
@@ -291,11 +293,18 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
     }
 
+    const regionScale = () => Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width, height) / (REGION_SIZE + 4)))
+
+    const rememberViewOrigin = () => {
+      usePipelineStore.getState().setLiveViewOrigin({ x: view.panX, z: view.panZ })
+    }
+
     const frameRegion = (region: number) => {
       const center = regionCenter(region)
       view.panX = center.x
       view.panZ = center.z
-      view.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width, height) / (REGION_SIZE + 4)))
+      view.scale = regionScale()
+      rememberViewOrigin()
     }
 
     const fitView = () => {
@@ -329,6 +338,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       view.panX = (minX + maxX) / 2
       view.panZ = (minZ + maxZ) / 2
       view.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width / spanX, height / spanZ)))
+      rememberViewOrigin()
     }
 
     const rebuildPackets = () => {
@@ -593,6 +603,31 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (packet.t > 1) packet.t -= 1
         if (packet.t < 0) packet.t += 1
       }
+      const animationState = usePipelineStore.getState()
+      if (animationState.animationPlaying) {
+        if (!animationPlayback.active) {
+          animationPlayback.active = true
+          animationPlayback.baseScale = view.scale
+        }
+        const sample = sampleRegionAnimation(
+          animationState.animationStops,
+          animationState.animationOrigin,
+          (performance.now() - animationState.animationStartedAt) / 1000,
+          animationState.animationPlaybackLoop,
+          animationState.animationDuration,
+        )
+        view.panX = sample.x
+        view.panZ = sample.z
+        const framed = regionScale()
+        view.scale = Math.min(
+          MAX_SCALE,
+          Math.max(MIN_SCALE, animationPlayback.baseScale + (framed * 0.62 - animationPlayback.baseScale) * sample.travel),
+        )
+        animationState.setAnimationRegion(sample.region)
+        if (sample.done) animationState.finishRegionAnimation()
+      } else {
+        animationPlayback.active = false
+      }
       draw(ts / 1000)
     }
 
@@ -722,6 +757,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
 
       if (event.altKey || event.button === 2) {
+        usePipelineStore.getState().stopRegionAnimation()
         panning = true
         panLastX = event.clientX
         panLastY = event.clientY
@@ -771,6 +807,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         view.panZ -= (event.clientY - panLastY) / view.scale
         panLastX = event.clientX
         panLastY = event.clientY
+        rememberViewOrigin()
         return
       }
       if (marquee) {
@@ -827,12 +864,14 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
+      usePipelineStore.getState().stopRegionAnimation()
       const before = screenToWorld(event.clientX, event.clientY)
       const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * (event.deltaY > 0 ? 0.92 : 1.08)))
       view.scale = next
       const after = screenToWorld(event.clientX, event.clientY)
       view.panX += before.x - after.x
       view.panZ += before.z - after.z
+      rememberViewOrigin()
     }
 
     const onContextMenu = (event: Event) => event.preventDefault()
@@ -843,7 +882,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       view.panZ = liveView.panZ
     }
 
-    recordSceneRef.current = async (quality, duration, signal, format = 'webm') => {
+    recordSceneRef.current = async (quality, duration, signal, format = 'webm', animation = false) => {
       throwIfRecordingAborted(signal)
       const liveView = { scale: view.scale, panX: view.panX, panZ: view.panZ }
       const previousRatio = pixelRatio
@@ -852,8 +891,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       restoreLiveView(liveView)
       draw(performance.now() / 1000)
       try {
-        if (format === 'gif') return await recordCanvasGif(canvas, quality, duration, signal)
-        return await recordCanvasVideo(canvas, quality, duration, signal)
+        if (format === 'gif') return await recordCanvasGif(canvas, quality, duration, signal, animation)
+        return await recordCanvasVideo(canvas, quality, duration, signal, animation)
       } finally {
         pixelRatio = previousRatio
         resize()

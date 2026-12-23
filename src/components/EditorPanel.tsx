@@ -19,8 +19,10 @@ import { THEME_PRESETS } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
 import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfTypeInRegion, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
+import { AnimationControl } from './AnimationControl'
 import { ExportPanel } from './ExportPanel'
 import type { PipelineSceneHandle } from './PipelineScene3D'
+import { RegionsControl } from './RegionsControl'
 import { SnapHeightControl } from './SnapHeightControl'
 import { TopologyPanel } from './TopologyPanel'
 import {
@@ -376,6 +378,22 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
         {tab === 'scene' && (
           <>
+            <CollapsibleSection
+              title="Regions"
+              open={sectionOpen('Regions')}
+              onOpenChange={(open) => setSectionOpen('Regions', open)}
+            >
+              <RegionsControl />
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="Animate"
+              open={sectionOpen('Animate')}
+              onOpenChange={(open) => setSectionOpen('Animate', open)}
+            >
+              <AnimationControl />
+            </CollapsibleSection>
+
             <CollapsibleSection
               title="Background walls"
               open={sectionOpen('Background walls')}
