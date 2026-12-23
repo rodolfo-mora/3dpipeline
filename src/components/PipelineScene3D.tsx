@@ -30,7 +30,13 @@ import {
 import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { paintSceneWithLabels } from '../lib/overlayCapture'
-import { livePixelRatio, recordCanvasVideo, recordPixelRatio } from '../lib/sceneRecord'
+import {
+  livePixelRatio,
+  recordCanvasGif,
+  recordCanvasVideo,
+  recordPixelRatio,
+  throwIfRecordingAborted,
+} from '../lib/sceneRecord'
 import {
   applyNodeShader,
   clearGroup,
@@ -48,6 +54,7 @@ import { usePipelineStore } from '../store/usePipelineStore'
 import {
   DEFAULT_RESPONSE_COLOR,
   type EdgeConfig,
+  type ExportFormat,
   type ExportQuality,
   type PacketShape,
   type RecordDuration,
@@ -63,7 +70,12 @@ function sceneFloorColor(value: string, background: string): string {
 }
 
 export interface PipelineSceneHandle {
-  recordScene: (quality: ExportQuality, duration: RecordDuration) => Promise<string>
+  recordScene: (
+    quality: ExportQuality,
+    duration: RecordDuration,
+    signal?: AbortSignal,
+    format?: ExportFormat,
+  ) => Promise<string>
 }
 
 interface PacketRuntime {
@@ -155,7 +167,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const paintRecordFrameRef = useRef<(() => void) | null>(null)
   const recordCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const recordSceneRef = useRef<((quality: ExportQuality, duration: RecordDuration) => Promise<string>) | null>(null)
+  const recordSceneRef = useRef<
+    | ((
+        quality: ExportQuality,
+        duration: RecordDuration,
+        signal?: AbortSignal,
+        format?: ExportFormat,
+      ) => Promise<string>)
+    | null
+  >(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -282,10 +302,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   ])
 
   useImperativeHandle(ref, () => ({
-    recordScene: (quality, duration) => {
+    recordScene: (quality, duration, signal, format) => {
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('3D canvas is not ready.'))
-      return record(quality, duration)
+      return record(quality, duration, signal, format)
     },
   }))
 
@@ -890,32 +910,37 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       paintSceneWithLabels(context, canvas, overlay)
     }
 
-    recordSceneRef.current = async (quality, duration) => {
+    recordSceneRef.current = async (quality, duration, signal, format = 'webm') => {
       const paintRecordFrame = paintRecordFrameRef.current
       if (!paintRecordFrame) throw new Error('3D canvas is not ready.')
+      throwIfRecordingAborted(signal)
       const previousRatio = renderer.getPixelRatio()
       renderer.setPixelRatio(recordPixelRatio(quality))
       resize()
-      await new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => resolve())
-      })
-      await new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => resolve())
-      })
-
-      const composite = document.createElement('canvas')
-      composite.width = canvas.width
-      composite.height = canvas.height
-      const compositeContext = composite.getContext('2d')
-      if (!compositeContext || typeof composite.captureStream !== 'function') {
-        renderer.setPixelRatio(previousRatio)
-        resize()
-        throw new Error('Canvas recording is not supported in this browser.')
-      }
-      recordCanvasRef.current = composite
-      paintRecordFrame()
       try {
-        return await recordCanvasVideo(composite, quality, duration)
+        await new Promise<void>((resolve) => {
+          window.requestAnimationFrame(() => resolve())
+        })
+        throwIfRecordingAborted(signal)
+        await new Promise<void>((resolve) => {
+          window.requestAnimationFrame(() => resolve())
+        })
+        throwIfRecordingAborted(signal)
+
+        const composite = document.createElement('canvas')
+        composite.width = canvas.width
+        composite.height = canvas.height
+        const compositeContext = composite.getContext('2d')
+        if (!compositeContext) {
+          throw new Error('Canvas recording is not supported in this browser.')
+        }
+        if (format === 'webm' && typeof composite.captureStream !== 'function') {
+          throw new Error('Canvas recording is not supported in this browser.')
+        }
+        recordCanvasRef.current = composite
+        paintRecordFrame()
+        if (format === 'gif') return await recordCanvasGif(composite, quality, duration, signal)
+        return await recordCanvasVideo(composite, quality, duration, signal)
       } finally {
         recordCanvasRef.current = null
         renderer.setPixelRatio(previousRatio)

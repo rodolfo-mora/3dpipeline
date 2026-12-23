@@ -1,7 +1,9 @@
-import { Download, FolderOpen, RotateCcw, Video } from 'lucide-react'
-import { useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import { Download, FolderOpen, Image, RotateCcw, Square, Video } from 'lucide-react'
+import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import { isRecordingAborted } from '../lib/sceneRecord'
 import { parsePipelineJson } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
+import type { ExportFormat } from '../types/pipeline'
 import type { PipelineSceneHandle } from './PipelineScene3D'
 
 interface ExportPanelProps {
@@ -13,7 +15,9 @@ const panelButton =
 
 export function ExportPanel({ sceneRef }: ExportPanelProps) {
   const fileRef = useRef<HTMLInputElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
   const [recording, setRecording] = useState(false)
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('webm')
   const exportQuality = usePipelineStore((state) => state.exportQuality)
   const recordDuration = usePipelineStore((state) => state.recordDuration)
   const setExportQuality = usePipelineStore((state) => state.setExportQuality)
@@ -48,6 +52,12 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
     }
   }
 
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
+
   const record = async () => {
     if (recording) return
     const handle = sceneRef.current
@@ -55,18 +65,35 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
       setToast('Scene canvas is not ready to record.')
       return
     }
+    const controller = new AbortController()
+    abortRef.current = controller
     setRecording(true)
     const qualityLabel = exportQuality === 'regular' ? '' : ` ${exportQuality}`
-    setToast(`Recording ${recordDuration}s${qualityLabel} WebM…`)
+    const formatLabel = exportFormat === 'gif' ? 'GIF' : 'WebM'
+    setToast(`Recording ${recordDuration}s${qualityLabel} ${formatLabel}…`)
     try {
-      const filename = await handle.recordScene(exportQuality, recordDuration)
+      const filename = await handle.recordScene(
+        exportQuality,
+        recordDuration,
+        controller.signal,
+        exportFormat,
+      )
       setToast(`Downloaded ${filename}`)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Recording failed.'
+      const message = isRecordingAborted(error)
+        ? 'Recording aborted.'
+        : error instanceof Error
+          ? error.message
+          : 'Recording failed.'
       setToast(message)
     } finally {
+      if (abortRef.current === controller) abortRef.current = null
       setRecording(false)
     }
+  }
+
+  const abortRecording = () => {
+    abortRef.current?.abort()
   }
 
   return (
@@ -86,6 +113,33 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
       </button>
 
       <div>
+        <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Format</div>
+        <div className="grid grid-cols-2 gap-1">
+          {(
+            [
+              ['webm', 'Record a WebM video'],
+              ['gif', 'Export an animated GIF'],
+            ] as const
+          ).map(([format, hint]) => (
+            <button
+              key={format}
+              type="button"
+              title={hint}
+              disabled={recording}
+              onClick={() => setExportFormat(format)}
+              className={`rounded-[5px] border px-1 py-1.5 font-mono text-[10px] uppercase ${
+                exportFormat === format
+                  ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                  : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+              }`}
+            >
+              {format}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
         <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Quality</div>
         <div className="grid grid-cols-3 gap-1">
           {(
@@ -99,6 +153,7 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
               key={quality}
               type="button"
               title={hint}
+              disabled={recording}
               onClick={() => setExportQuality(quality)}
               className={`rounded-[5px] border px-1 py-1.5 font-mono text-[10px] capitalize ${
                 exportQuality === quality
@@ -119,7 +174,8 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
             <button
               key={duration}
               type="button"
-              title={`Record a ${duration}-second WebM`}
+              title={`Record a ${duration}-second ${exportFormat === 'gif' ? 'GIF' : 'WebM'}`}
+              disabled={recording}
               onClick={() => setRecordDuration(duration)}
               className={`rounded-[5px] border px-1 py-1.5 font-mono text-[10px] ${
                 recordDuration === duration
@@ -138,11 +194,32 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
         onClick={() => void record()}
         disabled={recording}
         className={panelButton}
-        title={`Record the current scene for ${recordDuration} seconds`}
+        title={
+          exportFormat === 'gif'
+            ? `Export the current scene as a ${recordDuration}-second GIF`
+            : `Record the current scene for ${recordDuration} seconds`
+        }
       >
-        <Video size={12} />
-        {recording ? 'Recording…' : `Record ${recordDuration}s`}
+        {exportFormat === 'gif' ? <Image size={12} /> : <Video size={12} />}
+        {recording
+          ? exportFormat === 'gif'
+            ? 'Exporting GIF…'
+            : 'Recording…'
+          : exportFormat === 'gif'
+            ? `Export GIF ${recordDuration}s`
+            : `Record ${recordDuration}s`}
       </button>
+      {recording && (
+        <button
+          type="button"
+          onClick={abortRecording}
+          className={`${panelButton} border-[#F27570] text-[#F27570]`}
+          title="Stop the recording and discard it"
+        >
+          <Square size={12} />
+          Abort recording
+        </button>
+      )}
       <button type="button" onClick={resetToPreset} className={panelButton} title="Restore the default Observability Pipeline">
         <RotateCcw size={12} />
         Reset

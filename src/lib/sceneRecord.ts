@@ -1,11 +1,27 @@
-import { RECORD_FPS } from './constants'
-import type { ExportQuality, RecordDuration } from '../types/pipeline'
+import { GIFEncoder, applyPalette, quantize } from 'gifenc'
+import { GIF_FPS, RECORD_FPS } from './constants'
+import type { ExportFormat, ExportQuality, RecordDuration } from '../types/pipeline'
 
 export const REGULAR_RECORD_BITRATE = 2_500_000
 export const HIGH_RECORD_BITRATE = 16_000_000
 export const HIGHEST_RECORD_BITRATE = 32_000_000
 export const HIGH_RESOLUTION_SCALE = 2
 export const HIGHEST_RESOLUTION_SCALE = 3
+
+export class RecordingAbortedError extends Error {
+  constructor() {
+    super('Recording aborted.')
+    this.name = 'RecordingAbortedError'
+  }
+}
+
+export function isRecordingAborted(error: unknown): boolean {
+  return error instanceof Error && error.name === 'RecordingAbortedError'
+}
+
+export function throwIfRecordingAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new RecordingAbortedError()
+}
 
 export function exportQualitySettings(quality: ExportQuality): {
   resolutionScale: number
@@ -29,9 +45,67 @@ export function exportQualitySettings(quality: ExportQuality): {
   }
 }
 
-export function recordFilename(quality: ExportQuality, duration: RecordDuration): string {
+export function recordFilename(
+  quality: ExportQuality,
+  duration: RecordDuration,
+  format: ExportFormat = 'webm',
+): string {
   const qualitySuffix = quality === 'regular' ? '' : `-${quality}`
-  return `pipeline-3d${qualitySuffix}-${duration}s.webm`
+  return `pipeline-3d${qualitySuffix}-${duration}s.${format}`
+}
+
+function gifMaxEdge(quality: ExportQuality): number {
+  if (quality === 'highest') return 1600
+  if (quality === 'high') return 1280
+  return 960
+}
+
+function gifFrameSize(width: number, height: number, quality: ExportQuality): { width: number; height: number } {
+  const longest = Math.max(width, height)
+  const maxEdge = gifMaxEdge(quality)
+  if (longest <= maxEdge) return { width, height }
+  const scale = maxEdge / longest
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  }
+}
+
+function waitForRecording(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new RecordingAbortedError())
+      return
+    }
+    const timeoutId = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      window.clearTimeout(timeoutId)
+      reject(new RecordingAbortedError())
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function captureGifFrame(
+  source: HTMLCanvasElement,
+  width: number,
+  height: number,
+  scratch: HTMLCanvasElement,
+): ImageData {
+  if (source.width === width && source.height === height) {
+    const context = source.getContext('2d')
+    if (!context) throw new Error('GIF export needs a 2D canvas.')
+    return context.getImageData(0, 0, width, height)
+  }
+  scratch.width = width
+  scratch.height = height
+  const context = scratch.getContext('2d')
+  if (!context) throw new Error('GIF export needs a 2D canvas.')
+  context.drawImage(source, 0, 0, width, height)
+  return context.getImageData(0, 0, width, height)
 }
 
 export function livePixelRatio(): number {
@@ -62,8 +136,13 @@ export function recordCanvasVideo(
   canvas: HTMLCanvasElement,
   quality: ExportQuality,
   duration: RecordDuration,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new RecordingAbortedError())
+      return
+    }
     if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
       reject(new Error('Canvas recording is not supported in this browser.'))
       return
@@ -77,24 +156,102 @@ export function recordCanvasVideo(
       ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: settings.videoBitsPerSecond })
       : new MediaRecorder(stream, { videoBitsPerSecond: settings.videoBitsPerSecond })
     const chunks: Blob[] = []
+    let settled = false
+    let timeoutId = 0
+
+    const stopTracks = () => {
+      stream.getTracks().forEach((track) => track.stop())
+    }
+
+    const settleReject = (error: Error) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timeoutId)
+      signal?.removeEventListener('abort', onAbort)
+      stopTracks()
+      reject(error)
+    }
+
+    const onAbort = () => {
+      window.clearTimeout(timeoutId)
+      if (recorder.state !== 'inactive') {
+        recorder.stop()
+        return
+      }
+      settleReject(new RecordingAbortedError())
+    }
 
     recorder.ondataavailable = (event: BlobEvent) => {
       if (event.data.size > 0) chunks.push(event.data)
     }
     recorder.onerror = () => {
-      stream.getTracks().forEach((track) => track.stop())
-      reject(new Error('Recording failed.'))
+      settleReject(new Error('Recording failed.'))
     }
     recorder.onstop = () => {
-      stream.getTracks().forEach((track) => track.stop())
+      stopTracks()
+      signal?.removeEventListener('abort', onAbort)
+      window.clearTimeout(timeoutId)
+      if (settled) return
+      settled = true
+      if (signal?.aborted) {
+        reject(new RecordingAbortedError())
+        return
+      }
       const blob = new Blob(chunks, { type: mimeType ?? 'video/webm' })
       downloadBlob(blob, filename)
       resolve(filename)
     }
 
+    signal?.addEventListener('abort', onAbort, { once: true })
     recorder.start()
-    window.setTimeout(() => {
+    timeoutId = window.setTimeout(() => {
       if (recorder.state !== 'inactive') recorder.stop()
     }, duration * 1000)
   })
+}
+
+export async function recordCanvasGif(
+  canvas: HTMLCanvasElement,
+  quality: ExportQuality,
+  duration: RecordDuration,
+  signal?: AbortSignal,
+): Promise<string> {
+  throwIfRecordingAborted(signal)
+  if (canvas.width <= 0 || canvas.height <= 0) {
+    throw new Error('Scene canvas is not ready to record.')
+  }
+
+  const filename = recordFilename(quality, duration, 'gif')
+  const frameSize = gifFrameSize(canvas.width, canvas.height, quality)
+  const scratch = document.createElement('canvas')
+  const encoder = GIFEncoder()
+  const frameCount = duration * GIF_FPS
+  const delay = 1000 / GIF_FPS
+  const started = performance.now()
+
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    throwIfRecordingAborted(signal)
+    const due = started + frame * delay
+    const remaining = due - performance.now()
+    if (remaining > 0) await waitForRecording(remaining, signal)
+    throwIfRecordingAborted(signal)
+
+    const image = captureGifFrame(canvas, frameSize.width, frameSize.height, scratch)
+    const palette = quantize(image.data, 256)
+    const index = applyPalette(image.data, palette)
+    encoder.writeFrame(index, frameSize.width, frameSize.height, {
+      palette,
+      delay,
+      repeat: 0,
+    })
+    await waitForRecording(0, signal)
+  }
+
+  throwIfRecordingAborted(signal)
+  encoder.finish()
+  const bytes = encoder.bytes()
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  downloadBlob(new Blob([copy], { type: 'image/gif' }), filename)
+  return filename
 }

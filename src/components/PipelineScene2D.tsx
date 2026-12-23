@@ -18,12 +18,19 @@ import {
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { drawNodeSilhouette } from '../lib/nodeSilhouettes'
-import { livePixelRatio, recordCanvasVideo, recordPixelRatio } from '../lib/sceneRecord'
+import {
+  livePixelRatio,
+  recordCanvasGif,
+  recordCanvasVideo,
+  recordPixelRatio,
+  throwIfRecordingAborted,
+} from '../lib/sceneRecord'
 import { derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   DEFAULT_RESPONSE_COLOR,
+  type ExportFormat,
   type ExportQuality,
   type GroupLabel,
   type RecordDuration,
@@ -147,7 +154,15 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const marqueeRef = useRef<HTMLDivElement>(null)
-  const recordSceneRef = useRef<((quality: ExportQuality, duration: RecordDuration) => Promise<string>) | null>(null)
+  const recordSceneRef = useRef<
+    | ((
+        quality: ExportQuality,
+        duration: RecordDuration,
+        signal?: AbortSignal,
+        format?: ExportFormat,
+      ) => Promise<string>)
+    | null
+  >(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -216,10 +231,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   ])
 
   useImperativeHandle(ref, () => ({
-    recordScene: (quality, duration) => {
+    recordScene: (quality, duration, signal, format) => {
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('2D canvas is not ready.'))
-      return record(quality, duration)
+      return record(quality, duration, signal, format)
     },
   }))
 
@@ -782,13 +797,15 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onContextMenu = (event: Event) => event.preventDefault()
 
-    recordSceneRef.current = async (quality, duration) => {
+    recordSceneRef.current = async (quality, duration, signal, format = 'webm') => {
+      throwIfRecordingAborted(signal)
       const previousRatio = pixelRatio
       pixelRatio = recordPixelRatio(quality)
       resize()
       draw(performance.now() / 1000)
       try {
-        return await recordCanvasVideo(canvas, quality, duration)
+        if (format === 'gif') return await recordCanvasGif(canvas, quality, duration, signal)
+        return await recordCanvasVideo(canvas, quality, duration, signal)
       } finally {
         pixelRatio = previousRatio
         resize()

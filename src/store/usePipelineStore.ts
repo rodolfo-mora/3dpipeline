@@ -856,8 +856,6 @@ export const usePipelineStore = create<PipelineState>()(
             themeAccent: DEFAULT_THEME.accent,
             spinSpeed: DEFAULT_SPIN_SPEED,
             nodeSpinSpeed: DEFAULT_SPIN_SPEED,
-            cameraView: null,
-            cameraSyncId: get().cameraSyncId + 1,
             presetId: preset.id,
             savedPipelineId: null,
             savedPipelineName: null,
@@ -870,7 +868,7 @@ export const usePipelineStore = create<PipelineState>()(
             autoRotate: false,
             nodeSpin: false,
             snapToGrid: false,
-            editMode: false,
+            editMode: get().editMode,
             toast: `Loaded ${preset.name}.`,
           })
         },
