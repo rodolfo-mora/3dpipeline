@@ -39,7 +39,9 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
   const viewMode = usePipelineStore((state) => state.viewMode)
   const exportQuality = usePipelineStore((state) => state.exportQuality)
+  const recordDuration = usePipelineStore((state) => state.recordDuration)
   const setExportQuality = usePipelineStore((state) => state.setExportQuality)
+  const setRecordDuration = usePipelineStore((state) => state.setRecordDuration)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const alertSourceId = usePipelineStore((state) => state.alertSourceId)
@@ -151,9 +153,10 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
       return
     }
     setRecording(true)
-    setToast(exportQuality === 'high' ? 'Recording 5s high-quality WebM…' : 'Recording 5s WebM…')
+    const qualityLabel = exportQuality === 'regular' ? '' : ` ${exportQuality}`
+    setToast(`Recording ${recordDuration}s${qualityLabel} WebM…`)
     try {
-      const filename = await handle.recordFiveSeconds(exportQuality)
+      const filename = await handle.recordScene(exportQuality, recordDuration)
       setToast(`Downloaded ${filename}`)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Recording failed.'
@@ -348,7 +351,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
             {fileMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-[calc(100%+6px)] z-50 w-44 rounded-[8px] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-1.5 shadow-2xl"
+                className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-[8px] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-1.5 shadow-2xl"
               >
                 <button
                   type="button"
@@ -377,29 +380,40 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
                 <div className="px-2 pb-1 pt-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--theme-muted)]">
                   Quality
                 </div>
-                <div className="mb-1 grid grid-cols-2 gap-1 px-1">
-                  <button
-                    type="button"
-                    onClick={() => setExportQuality('regular')}
-                    className={`rounded-[5px] border px-2 py-1 font-mono text-[10px] ${
-                      exportQuality === 'regular'
-                        ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
-                        : 'border-[var(--theme-border)] text-[var(--theme-text)]'
-                    }`}
-                  >
-                    Regular
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setExportQuality('high')}
-                    className={`rounded-[5px] border px-2 py-1 font-mono text-[10px] ${
-                      exportQuality === 'high'
-                        ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
-                        : 'border-[var(--theme-border)] text-[var(--theme-text)]'
-                    }`}
-                  >
-                    High
-                  </button>
+                <div className="mb-1 grid grid-cols-3 gap-1 px-1">
+                  {(['regular', 'high', 'highest'] as const).map((quality) => (
+                    <button
+                      key={quality}
+                      type="button"
+                      onClick={() => setExportQuality(quality)}
+                      className={`rounded-[5px] border px-1 py-1 font-mono text-[10px] capitalize ${
+                        exportQuality === quality
+                          ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                          : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                      }`}
+                    >
+                      {quality}
+                    </button>
+                  ))}
+                </div>
+                <div className="px-2 pb-1 pt-1 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--theme-muted)]">
+                  Length
+                </div>
+                <div className="mb-1 grid grid-cols-3 gap-1 px-1">
+                  {([5, 10, 15] as const).map((duration) => (
+                    <button
+                      key={duration}
+                      type="button"
+                      onClick={() => setRecordDuration(duration)}
+                      className={`rounded-[5px] border px-1 py-1 font-mono text-[10px] ${
+                        recordDuration === duration
+                          ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                          : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                      }`}
+                    >
+                      {duration}s
+                    </button>
+                  ))}
                 </div>
                 <button
                   type="button"
@@ -412,7 +426,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
                   className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1.5 text-left font-mono text-[10px] text-[var(--theme-text)] hover:bg-[var(--theme-panel)] disabled:opacity-60"
                 >
                   <Video size={12} />
-                  Record 5s
+                  Record {recordDuration}s
                 </button>
                 <button
                   type="button"

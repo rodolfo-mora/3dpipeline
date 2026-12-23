@@ -26,6 +26,7 @@ import {
   DEFAULT_RESPONSE_COLOR,
   type ExportQuality,
   type GroupLabel,
+  type RecordDuration,
   type NodeConfig,
   type PacketShape,
   type Vec3,
@@ -146,7 +147,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const marqueeRef = useRef<HTMLDivElement>(null)
-  const recordSceneRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
+  const recordSceneRef = useRef<((quality: ExportQuality, duration: RecordDuration) => Promise<string>) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -215,10 +216,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   ])
 
   useImperativeHandle(ref, () => ({
-    recordFiveSeconds: (quality) => {
+    recordScene: (quality, duration) => {
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('2D canvas is not ready.'))
-      return record(quality)
+      return record(quality, duration)
     },
   }))
 
@@ -781,13 +782,13 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onContextMenu = (event: Event) => event.preventDefault()
 
-    recordSceneRef.current = async (quality) => {
+    recordSceneRef.current = async (quality, duration) => {
       const previousRatio = pixelRatio
       pixelRatio = recordPixelRatio(quality)
       resize()
       draw(performance.now() / 1000)
       try {
-        return await recordCanvasVideo(canvas, quality)
+        return await recordCanvasVideo(canvas, quality, duration)
       } finally {
         pixelRatio = previousRatio
         resize()

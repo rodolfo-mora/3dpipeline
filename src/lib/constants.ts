@@ -138,9 +138,9 @@ export function clampPacketSize(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_PACKET_SIZE
   return Math.min(MAX_PACKET_SIZE, Math.max(MIN_PACKET_SIZE, value))
 }
-export const RECORD_DURATION_MS = 5000
 export const RECORD_FPS = 30
 export const DEFAULT_EXPORT_QUALITY = 'regular' as const
+export const DEFAULT_RECORD_DURATION = 5 as const
 
 export const SIGNAL_COLORS: Record<string, string> = {
   metrics: '#E9BC67',

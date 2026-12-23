@@ -15,6 +15,7 @@ import {
   DEFAULT_PACKET_SHAPE,
   DEFAULT_PACKET_SIZE,
   DEFAULT_EXPORT_QUALITY,
+  DEFAULT_RECORD_DURATION,
   DEFAULT_SPIN_SPEED,
   STORAGE_KEY,
   clampCameraView,
@@ -43,6 +44,7 @@ import {
   isExportQuality,
   isHexColor,
   isPipelineSnapshot,
+  isRecordDuration,
   isTrafficMode,
   isViewMode,
 } from '../lib/validation'
@@ -53,6 +55,7 @@ import type {
   NodeConfig,
   ExportQuality,
   PipelineSnapshot,
+  RecordDuration,
   TrafficMode,
   Vec3,
   ViewMode,
@@ -89,6 +92,7 @@ interface PipelineState {
   trafficMode: TrafficMode
   viewMode: ViewMode
   exportQuality: ExportQuality
+  recordDuration: RecordDuration
   alertActive: boolean
   alertSourceId: string | null
   alertTargetId: string | null
@@ -110,6 +114,7 @@ interface PipelineState {
   setViewMode: (mode: ViewMode) => void
   toggleViewMode: () => void
   setExportQuality: (quality: ExportQuality) => void
+  setRecordDuration: (duration: RecordDuration) => void
   setAlertActive: (active: boolean) => void
   toggleAlert: () => void
   setAlertSourceId: (id: string | null) => void
@@ -429,6 +434,7 @@ export const usePipelineStore = create<PipelineState>()(
         trafficMode: 'normal',
         viewMode: '3d',
         exportQuality: DEFAULT_EXPORT_QUALITY,
+        recordDuration: DEFAULT_RECORD_DURATION,
         alertActive: false,
         alertSourceId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).sourceId,
         alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
@@ -472,6 +478,7 @@ export const usePipelineStore = create<PipelineState>()(
         setViewMode: (mode) => set({ viewMode: mode }),
         toggleViewMode: () => set({ viewMode: get().viewMode === '3d' ? '2d' : '3d' }),
         setExportQuality: (quality) => set({ exportQuality: quality }),
+        setRecordDuration: (duration) => set({ recordDuration: duration }),
         setAlertActive: (active) => set({ alertActive: active }),
         toggleAlert: () => {
           const state = get()
@@ -971,6 +978,7 @@ export const usePipelineStore = create<PipelineState>()(
         trafficMode: state.trafficMode,
         viewMode: state.viewMode,
         exportQuality: state.exportQuality,
+        recordDuration: state.recordDuration,
         alertActive: state.alertActive,
         alertSourceId: state.alertSourceId,
         alertTargetId: state.alertTargetId,
@@ -1020,6 +1028,13 @@ export const usePipelineStore = create<PipelineState>()(
           isExportQuality((persisted as { exportQuality?: unknown }).exportQuality)
             ? (persisted as { exportQuality: ExportQuality }).exportQuality
             : current.exportQuality
+        const recordDuration =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'recordDuration' in persisted &&
+          isRecordDuration((persisted as { recordDuration?: unknown }).recordDuration)
+            ? (persisted as { recordDuration: RecordDuration }).recordDuration
+            : current.recordDuration
         const alertActive = readBoolean(persisted, 'alertActive') ?? current.alertActive
         const persistedSource =
           typeof persisted === 'object' && persisted !== null && 'alertSourceId' in persisted
@@ -1068,6 +1083,7 @@ export const usePipelineStore = create<PipelineState>()(
           trafficMode,
           viewMode,
           exportQuality,
+          recordDuration,
           alertActive,
           alertSourceId: alertEndpoints.sourceId,
           alertTargetId: alertEndpoints.targetId,

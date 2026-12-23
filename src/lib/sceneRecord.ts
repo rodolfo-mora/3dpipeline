@@ -1,29 +1,37 @@
-import { RECORD_DURATION_MS, RECORD_FPS } from './constants'
-import type { ExportQuality } from '../types/pipeline'
+import { RECORD_FPS } from './constants'
+import type { ExportQuality, RecordDuration } from '../types/pipeline'
 
 export const REGULAR_RECORD_BITRATE = 2_500_000
 export const HIGH_RECORD_BITRATE = 16_000_000
-export const HIGH_RECORD_FILENAME = 'pipeline-3d-high.webm'
-export const REGULAR_RECORD_FILENAME = 'pipeline-3d.webm'
+export const HIGHEST_RECORD_BITRATE = 32_000_000
 export const HIGH_RESOLUTION_SCALE = 2
+export const HIGHEST_RESOLUTION_SCALE = 3
 
 export function exportQualitySettings(quality: ExportQuality): {
   resolutionScale: number
   videoBitsPerSecond: number
-  filename: string
 } {
+  if (quality === 'highest') {
+    return {
+      resolutionScale: HIGHEST_RESOLUTION_SCALE,
+      videoBitsPerSecond: HIGHEST_RECORD_BITRATE,
+    }
+  }
   if (quality === 'high') {
     return {
       resolutionScale: HIGH_RESOLUTION_SCALE,
       videoBitsPerSecond: HIGH_RECORD_BITRATE,
-      filename: HIGH_RECORD_FILENAME,
     }
   }
   return {
     resolutionScale: 1,
     videoBitsPerSecond: REGULAR_RECORD_BITRATE,
-    filename: REGULAR_RECORD_FILENAME,
   }
+}
+
+export function recordFilename(quality: ExportQuality, duration: RecordDuration): string {
+  const qualitySuffix = quality === 'regular' ? '' : `-${quality}`
+  return `pipeline-3d${qualitySuffix}-${duration}s.webm`
 }
 
 export function livePixelRatio(): number {
@@ -50,7 +58,11 @@ function downloadBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url)
 }
 
-export function recordCanvasVideo(canvas: HTMLCanvasElement, quality: ExportQuality): Promise<string> {
+export function recordCanvasVideo(
+  canvas: HTMLCanvasElement,
+  quality: ExportQuality,
+  duration: RecordDuration,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
       reject(new Error('Canvas recording is not supported in this browser.'))
@@ -58,6 +70,7 @@ export function recordCanvasVideo(canvas: HTMLCanvasElement, quality: ExportQual
     }
 
     const settings = exportQualitySettings(quality)
+    const filename = recordFilename(quality, duration)
     const mimeType = pickRecorderMime()
     const stream = canvas.captureStream(RECORD_FPS)
     const recorder = mimeType
@@ -75,13 +88,13 @@ export function recordCanvasVideo(canvas: HTMLCanvasElement, quality: ExportQual
     recorder.onstop = () => {
       stream.getTracks().forEach((track) => track.stop())
       const blob = new Blob(chunks, { type: mimeType ?? 'video/webm' })
-      downloadBlob(blob, settings.filename)
-      resolve(settings.filename)
+      downloadBlob(blob, filename)
+      resolve(filename)
     }
 
     recorder.start()
     window.setTimeout(() => {
       if (recorder.state !== 'inactive') recorder.stop()
-    }, RECORD_DURATION_MS)
+    }, duration * 1000)
   })
 }

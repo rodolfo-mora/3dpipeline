@@ -50,6 +50,7 @@ import {
   type EdgeConfig,
   type ExportQuality,
   type PacketShape,
+  type RecordDuration,
   type Vec3,
 } from '../types/pipeline'
 
@@ -62,7 +63,7 @@ function sceneFloorColor(value: string, background: string): string {
 }
 
 export interface PipelineSceneHandle {
-  recordFiveSeconds: (quality: ExportQuality) => Promise<string>
+  recordScene: (quality: ExportQuality, duration: RecordDuration) => Promise<string>
 }
 
 interface PacketRuntime {
@@ -154,7 +155,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const paintRecordFrameRef = useRef<(() => void) | null>(null)
   const recordCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const recordSceneRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
+  const recordSceneRef = useRef<((quality: ExportQuality, duration: RecordDuration) => Promise<string>) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -281,10 +282,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   ])
 
   useImperativeHandle(ref, () => ({
-    recordFiveSeconds: (quality) => {
+    recordScene: (quality, duration) => {
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('3D canvas is not ready.'))
-      return record(quality)
+      return record(quality, duration)
     },
   }))
 
@@ -889,7 +890,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       paintSceneWithLabels(context, canvas, overlay)
     }
 
-    recordSceneRef.current = async (quality) => {
+    recordSceneRef.current = async (quality, duration) => {
       const paintRecordFrame = paintRecordFrameRef.current
       if (!paintRecordFrame) throw new Error('3D canvas is not ready.')
       const previousRatio = renderer.getPixelRatio()
@@ -914,7 +915,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       recordCanvasRef.current = composite
       paintRecordFrame()
       try {
-        return await recordCanvasVideo(composite, quality)
+        return await recordCanvasVideo(composite, quality, duration)
       } finally {
         recordCanvasRef.current = null
         renderer.setPixelRatio(previousRatio)

@@ -11,6 +11,7 @@ import {
   type PipelineSnapshot,
   type TrafficMode,
   type ExportQuality,
+  type RecordDuration,
   type ViewMode,
   type Vec3,
 } from '../types/pipeline'
@@ -47,7 +48,11 @@ export function isViewMode(value: unknown): value is ViewMode {
 }
 
 export function isExportQuality(value: unknown): value is ExportQuality {
-  return value === 'regular' || value === 'high'
+  return value === 'regular' || value === 'high' || value === 'highest'
+}
+
+export function isRecordDuration(value: unknown): value is RecordDuration {
+  return value === 5 || value === 10 || value === 15
 }
 
 export function isVec3(value: unknown): value is Vec3 {
