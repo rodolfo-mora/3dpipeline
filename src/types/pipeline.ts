@@ -150,6 +150,10 @@ export type TrafficMode = 'normal' | 'high'
 
 export type ViewMode = '3d' | '2d'
 
+export const EXPORT_QUALITIES = ['regular', 'high'] as const
+
+export type ExportQuality = (typeof EXPORT_QUALITIES)[number]
+
 export interface CameraView {
   theta: number
   phi: number

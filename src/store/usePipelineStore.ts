@@ -14,6 +14,7 @@ import {
   DEFAULT_LINE_WIDTH,
   DEFAULT_PACKET_SHAPE,
   DEFAULT_PACKET_SIZE,
+  DEFAULT_EXPORT_QUALITY,
   DEFAULT_SPIN_SPEED,
   STORAGE_KEY,
   clampCameraView,
@@ -37,12 +38,20 @@ import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
 import { DEFAULT_THEME } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
 import { normalizeEdge, normalizeEdges } from '../lib/links'
-import { isCameraView, isHexColor, isPipelineSnapshot, isTrafficMode, isViewMode } from '../lib/validation'
+import {
+  isCameraView,
+  isExportQuality,
+  isHexColor,
+  isPipelineSnapshot,
+  isTrafficMode,
+  isViewMode,
+} from '../lib/validation'
 import type {
   CameraView,
   EdgeConfig,
   GroupLabel,
   NodeConfig,
+  ExportQuality,
   PipelineSnapshot,
   TrafficMode,
   Vec3,
@@ -79,6 +88,7 @@ interface PipelineState {
   editorWidth: number
   trafficMode: TrafficMode
   viewMode: ViewMode
+  exportQuality: ExportQuality
   alertActive: boolean
   alertSourceId: string | null
   alertTargetId: string | null
@@ -99,6 +109,7 @@ interface PipelineState {
   toggleTrafficMode: () => void
   setViewMode: (mode: ViewMode) => void
   toggleViewMode: () => void
+  setExportQuality: (quality: ExportQuality) => void
   setAlertActive: (active: boolean) => void
   toggleAlert: () => void
   setAlertSourceId: (id: string | null) => void
@@ -417,6 +428,7 @@ export const usePipelineStore = create<PipelineState>()(
         editorWidth: DEFAULT_EDITOR_WIDTH,
         trafficMode: 'normal',
         viewMode: '3d',
+        exportQuality: DEFAULT_EXPORT_QUALITY,
         alertActive: false,
         alertSourceId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).sourceId,
         alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
@@ -459,6 +471,7 @@ export const usePipelineStore = create<PipelineState>()(
           set({ trafficMode: get().trafficMode === 'normal' ? 'high' : 'normal' }),
         setViewMode: (mode) => set({ viewMode: mode }),
         toggleViewMode: () => set({ viewMode: get().viewMode === '3d' ? '2d' : '3d' }),
+        setExportQuality: (quality) => set({ exportQuality: quality }),
         setAlertActive: (active) => set({ alertActive: active }),
         toggleAlert: () => {
           const state = get()
@@ -957,6 +970,7 @@ export const usePipelineStore = create<PipelineState>()(
         editorWidth: clampEditorWidth(state.editorWidth),
         trafficMode: state.trafficMode,
         viewMode: state.viewMode,
+        exportQuality: state.exportQuality,
         alertActive: state.alertActive,
         alertSourceId: state.alertSourceId,
         alertTargetId: state.alertTargetId,
@@ -999,6 +1013,13 @@ export const usePipelineStore = create<PipelineState>()(
         const editorWidth = readEditorWidth(persisted) ?? current.editorWidth
         const trafficMode = readTrafficMode(persisted) ?? current.trafficMode
         const viewMode = readViewMode(persisted) ?? current.viewMode
+        const exportQuality =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'exportQuality' in persisted &&
+          isExportQuality((persisted as { exportQuality?: unknown }).exportQuality)
+            ? (persisted as { exportQuality: ExportQuality }).exportQuality
+            : current.exportQuality
         const alertActive = readBoolean(persisted, 'alertActive') ?? current.alertActive
         const persistedSource =
           typeof persisted === 'object' && persisted !== null && 'alertSourceId' in persisted
@@ -1046,6 +1067,7 @@ export const usePipelineStore = create<PipelineState>()(
           editorWidth,
           trafficMode,
           viewMode,
+          exportQuality,
           alertActive,
           alertSourceId: alertEndpoints.sourceId,
           alertTargetId: alertEndpoints.targetId,

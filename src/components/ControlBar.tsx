@@ -38,6 +38,8 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
   const [panelOpen, setPanelOpen] = useState(false)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
   const viewMode = usePipelineStore((state) => state.viewMode)
+  const exportQuality = usePipelineStore((state) => state.exportQuality)
+  const setExportQuality = usePipelineStore((state) => state.setExportQuality)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
   const alertSourceId = usePipelineStore((state) => state.alertSourceId)
@@ -149,10 +151,10 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
       return
     }
     setRecording(true)
-    setToast('Recording 5s WebM…')
+    setToast(exportQuality === 'high' ? 'Recording 5s high-quality WebM…' : 'Recording 5s WebM…')
     try {
-      await handle.recordFiveSeconds()
-      setToast('Downloaded pipeline-3d.webm')
+      const filename = await handle.recordFiveSeconds(exportQuality)
+      setToast(`Downloaded ${filename}`)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Recording failed.'
       setToast(message)
@@ -346,7 +348,7 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
             {fileMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-[calc(100%+6px)] z-50 w-40 rounded-[8px] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-1.5 shadow-2xl"
+                className="absolute right-0 top-[calc(100%+6px)] z-50 w-44 rounded-[8px] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-1.5 shadow-2xl"
               >
                 <button
                   type="button"
@@ -372,6 +374,33 @@ export function ControlBar({ sceneRef }: ControlBarProps) {
                   <Download size={12} />
                   Export
                 </button>
+                <div className="px-2 pb-1 pt-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--theme-muted)]">
+                  Quality
+                </div>
+                <div className="mb-1 grid grid-cols-2 gap-1 px-1">
+                  <button
+                    type="button"
+                    onClick={() => setExportQuality('regular')}
+                    className={`rounded-[5px] border px-2 py-1 font-mono text-[10px] ${
+                      exportQuality === 'regular'
+                        ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                        : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                    }`}
+                  >
+                    Regular
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportQuality('high')}
+                    className={`rounded-[5px] border px-2 py-1 font-mono text-[10px] ${
+                      exportQuality === 'high'
+                        ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                        : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                    }`}
+                  >
+                    High
+                  </button>
+                </div>
                 <button
                   type="button"
                   role="menuitem"

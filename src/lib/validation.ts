@@ -10,6 +10,7 @@ import {
   type NodeShape,
   type PipelineSnapshot,
   type TrafficMode,
+  type ExportQuality,
   type ViewMode,
   type Vec3,
 } from '../types/pipeline'
@@ -43,6 +44,10 @@ export function isTrafficMode(value: unknown): value is TrafficMode {
 
 export function isViewMode(value: unknown): value is ViewMode {
   return value === '3d' || value === '2d'
+}
+
+export function isExportQuality(value: unknown): value is ExportQuality {
+  return value === 'regular' || value === 'high'
 }
 
 export function isVec3(value: unknown): value is Vec3 {

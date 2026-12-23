@@ -8,8 +8,6 @@ import {
   DEFAULT_NODE_SIZE,
   HIGH_LOAD_MULTIPLIER,
   HIGH_LOAD_PACKET_COPIES,
-  RECORD_DURATION_MS,
-  RECORD_FILENAME,
   clampLabelDistance,
   clampLabelFontSize,
   clampLabelPosition,
@@ -20,11 +18,13 @@ import {
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { drawNodeSilhouette } from '../lib/nodeSilhouettes'
+import { livePixelRatio, recordCanvasVideo, recordPixelRatio } from '../lib/sceneRecord'
 import { derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   DEFAULT_RESPONSE_COLOR,
+  type ExportQuality,
   type GroupLabel,
   type NodeConfig,
   type PacketShape,
@@ -79,22 +79,6 @@ interface Marquee {
   currentY: number
   additive: boolean
   moved: boolean
-}
-
-function pickRecorderMime(): string | undefined {
-  if (typeof MediaRecorder === 'undefined') return undefined
-  if (MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) return 'video/webm;codecs=vp9'
-  if (MediaRecorder.isTypeSupported('video/webm')) return 'video/webm'
-  return undefined
-}
-
-function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
 }
 
 function hexOr(value: string, fallback: string): string {
@@ -162,6 +146,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const marqueeRef = useRef<HTMLDivElement>(null)
+  const recordSceneRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -230,39 +215,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   ])
 
   useImperativeHandle(ref, () => ({
-    recordFiveSeconds: () =>
-      new Promise<void>((resolve, reject) => {
-        const canvas = canvasRef.current
-        if (!canvas) {
-          reject(new Error('2D canvas is not ready.'))
-          return
-        }
-        if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-          reject(new Error('Canvas recording is not supported in this browser.'))
-          return
-        }
-        const mimeType = pickRecorderMime()
-        const stream = canvas.captureStream(30)
-        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
-        const chunks: Blob[] = []
-        recorder.ondataavailable = (event: BlobEvent) => {
-          if (event.data.size > 0) chunks.push(event.data)
-        }
-        recorder.onerror = () => {
-          stream.getTracks().forEach((track) => track.stop())
-          reject(new Error('Recording failed.'))
-        }
-        recorder.onstop = () => {
-          stream.getTracks().forEach((track) => track.stop())
-          const blob = new Blob(chunks, { type: mimeType ?? 'video/webm' })
-          downloadBlob(blob, RECORD_FILENAME)
-          resolve()
-        }
-        recorder.start()
-        window.setTimeout(() => {
-          if (recorder.state !== 'inactive') recorder.stop()
-        }, RECORD_DURATION_MS)
-      }),
+    recordFiveSeconds: (quality) => {
+      const record = recordSceneRef.current
+      if (!record) return Promise.reject(new Error('2D canvas is not ready.'))
+      return record(quality)
+    },
   }))
 
   useEffect(() => {
@@ -275,6 +232,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     const view: View2D = { scale: 28, panX: 0, panZ: 0 }
     let width = 1
     let height = 1
+    let pixelRatio = livePixelRatio()
     let frameId = 0
     let disposed = false
     let fitted = false
@@ -377,12 +335,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       const rect = container.getBoundingClientRect()
       width = Math.max(1, rect.width)
       height = Math.max(1, rect.height)
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      canvas.width = Math.round(width * dpr)
-      canvas.height = Math.round(height * dpr)
+      canvas.width = Math.round(width * pixelRatio)
+      canvas.height = Math.round(height * pixelRatio)
       canvas.style.width = `${width}px`
       canvas.style.height = `${height}px`
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
       if (!fitted) {
         fitView()
         fitted = true
@@ -824,6 +781,20 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onContextMenu = (event: Event) => event.preventDefault()
 
+    recordSceneRef.current = async (quality) => {
+      const previousRatio = pixelRatio
+      pixelRatio = recordPixelRatio(quality)
+      resize()
+      draw(performance.now() / 1000)
+      try {
+        return await recordCanvasVideo(canvas, quality)
+      } finally {
+        pixelRatio = previousRatio
+        resize()
+        draw(performance.now() / 1000)
+      }
+    }
+
     const observer = new ResizeObserver(resize)
     observer.observe(container)
     resize()
@@ -851,6 +822,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     return () => {
       disposed = true
+      recordSceneRef.current = null
       window.cancelAnimationFrame(frameId)
       observer.disconnect()
       unsubscribe()

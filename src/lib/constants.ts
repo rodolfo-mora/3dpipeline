@@ -139,7 +139,8 @@ export function clampPacketSize(value: number): number {
   return Math.min(MAX_PACKET_SIZE, Math.max(MIN_PACKET_SIZE, value))
 }
 export const RECORD_DURATION_MS = 5000
-export const RECORD_FILENAME = 'pipeline-3d.webm'
+export const RECORD_FPS = 30
+export const DEFAULT_EXPORT_QUALITY = 'regular' as const
 
 export const SIGNAL_COLORS: Record<string, string> = {
   metrics: '#E9BC67',
