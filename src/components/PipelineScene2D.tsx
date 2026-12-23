@@ -13,6 +13,11 @@ import {
   clampLabelPosition,
   clampNodePosition,
   clampNodeSize,
+  DEFAULT_REGION,
+  REGION_SIZE,
+  WORLD_LIMIT,
+  clampRegion,
+  regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
@@ -286,6 +291,13 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
     }
 
+    const frameRegion = (region: number) => {
+      const center = regionCenter(region)
+      view.panX = center.x
+      view.panZ = center.z
+      view.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width, height) / (REGION_SIZE + 4)))
+    }
+
     const fitView = () => {
       const current = nodesRef.current
       if (current.length === 0) {
@@ -364,7 +376,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       canvas.style.height = `${height}px`
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
       if (!fitted) {
-        fitView()
+        const region = clampRegion(usePipelineStore.getState().activeRegion)
+        if (region === DEFAULT_REGION) fitView()
+        else frameRegion(region)
         fitted = true
       }
     }
@@ -410,6 +424,25 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.lineTo(width, y)
       }
       ctx.stroke()
+      ctx.globalAlpha = 0.42
+      ctx.strokeStyle = '#69BFE0'
+      ctx.lineWidth = 1.25
+      const inner = REGION_SIZE / 2
+      for (const edge of [-inner, inner]) {
+        const verticalStart = worldToScreen(edge, -WORLD_LIMIT)
+        const verticalEnd = worldToScreen(edge, WORLD_LIMIT)
+        ctx.beginPath()
+        ctx.moveTo(verticalStart.x, verticalStart.y)
+        ctx.lineTo(verticalEnd.x, verticalEnd.y)
+        ctx.stroke()
+        const horizontalStart = worldToScreen(-WORLD_LIMIT, edge)
+        const horizontalEnd = worldToScreen(WORLD_LIMIT, edge)
+        ctx.beginPath()
+        ctx.moveTo(horizontalStart.x, horizontalStart.y)
+        ctx.lineTo(horizontalEnd.x, horizontalEnd.y)
+        ctx.stroke()
+      }
+      ctx.lineWidth = 1
       ctx.globalAlpha = 1
 
       const signal = signalRef.current
@@ -875,6 +908,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         state.alertTargetId !== previous.alertTargetId
       ) {
         rebuildPackets()
+      }
+      if (state.cameraSyncId !== previous.cameraSyncId) {
+        frameRegion(state.activeRegion)
       }
     })
 

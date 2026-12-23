@@ -16,6 +16,7 @@ import {
   DEFAULT_PACKET_SIZE,
   DEFAULT_EXPORT_QUALITY,
   DEFAULT_RECORD_DURATION,
+  DEFAULT_REGION,
   DEFAULT_SPIN_SPEED,
   STORAGE_KEY,
   clampCameraView,
@@ -25,7 +26,11 @@ import {
   clampLabelPosition,
   clampNodePosition,
   clampNodeSize,
+  clampRegion,
   clampSpinSpeed,
+  defaultCameraView,
+  regionAt,
+  regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
 import { createId } from '../lib/ids'
@@ -81,6 +86,7 @@ interface PipelineState {
   nodeSpinSpeed: number
   cameraView: CameraView | null
   cameraSyncId: number
+  activeRegion: number
   presetId: string
   savedPipelineId: string | null
   savedPipelineName: string | null
@@ -137,6 +143,7 @@ interface PipelineState {
   setSpinSpeed: (speed: number) => void
   setNodeSpinSpeed: (speed: number) => void
   setCameraView: (view: CameraView) => void
+  jumpToRegion: (region: number) => void
   setSelectedSignal: (signal: string | null) => void
   setToast: (message: string | null) => void
   addNode: () => void
@@ -302,6 +309,7 @@ function sceneFromSnapshot(
     nodeSpinSpeed: number
     cameraView: CameraView | null
     cameraSyncId: number
+    activeRegion: number
     trafficMode: TrafficMode
     viewMode: ViewMode
     alertActive: boolean
@@ -318,6 +326,12 @@ function sceneFromSnapshot(
   const signalStillPresent =
     selectedSignal !== null && snapshot.edges.some((edge) => edge.signalTag === selectedSignal)
   const cameraView = snapshot.cameraView ? clampCameraView(snapshot.cameraView) : current.cameraView
+  const activeRegion =
+    snapshot.activeRegion !== undefined
+      ? clampRegion(snapshot.activeRegion)
+      : cameraView
+        ? regionAt(cameraView.targetX ?? 0, cameraView.targetZ ?? 0)
+        : current.activeRegion
   return {
     backgroundColor: snapshot.backgroundColor ?? current.backgroundColor,
     floorColor:
@@ -340,7 +354,8 @@ function sceneFromSnapshot(
           : clampSpinSpeed(snapshot.spinSpeed)
         : clampSpinSpeed(snapshot.nodeSpinSpeed),
     cameraView,
-    cameraSyncId: snapshot.cameraView ? current.cameraSyncId + 1 : current.cameraSyncId,
+    cameraSyncId: snapshot.cameraView || snapshot.activeRegion !== undefined ? current.cameraSyncId + 1 : current.cameraSyncId,
+    activeRegion,
     trafficMode: snapshot.trafficMode ?? current.trafficMode,
     viewMode: snapshot.viewMode ?? current.viewMode,
     alertActive: snapshot.alertActive ?? current.alertActive,
@@ -363,16 +378,30 @@ function cleanLabelText(value: string): string {
   return value.trim().slice(0, 40)
 }
 
-function defaultNode(index: number): NodeConfig {
+function defaultNode(index: number, region: number): NodeConfig {
   const angle = index * 0.9
+  const center = regionCenter(region)
   return {
     id: createId('node'),
     label: `Node ${index + 1}`,
     subtitle: 'Custom service',
     color: '#69BFE0',
     shape: 'box',
-    position: [Math.cos(angle) * 4, 0.2, Math.sin(angle) * 4],
+    position: clampNodePosition([center.x + Math.cos(angle) * 4, 0.2, center.z + Math.sin(angle) * 4]),
   }
+}
+
+function cameraForRegion(view: CameraView | null, region: number, width = 1200): CameraView {
+  const center = regionCenter(region)
+  const base = view ? clampCameraView(view) : defaultCameraView(width)
+  const framed = defaultCameraView(width)
+  return clampCameraView({
+    theta: base.theta,
+    phi: base.phi,
+    radius: framed.radius,
+    targetX: center.x,
+    targetZ: center.z,
+  })
 }
 
 function colorsMatch(a: string, b: string): boolean {
@@ -426,6 +455,7 @@ export const usePipelineStore = create<PipelineState>()(
         nodeSpinSpeed: DEFAULT_SPIN_SPEED,
         cameraView: null,
         cameraSyncId: 0,
+        activeRegion: DEFAULT_REGION,
         presetId: OBSERVABILITY_PRESET.id,
         savedPipelineId: null,
         savedPipelineName: null,
@@ -532,12 +562,20 @@ export const usePipelineStore = create<PipelineState>()(
         setSpinSpeed: (speed) => set({ spinSpeed: clampSpinSpeed(speed) }),
         setNodeSpinSpeed: (speed) => set({ nodeSpinSpeed: clampSpinSpeed(speed) }),
         setCameraView: (view) => set({ cameraView: clampCameraView(view) }),
+        jumpToRegion: (region) => {
+          const activeRegion = clampRegion(region)
+          set({
+            activeRegion,
+            cameraView: cameraForRegion(get().cameraView, activeRegion),
+            cameraSyncId: get().cameraSyncId + 1,
+          })
+        },
         setSelectedSignal: (signal) => set({ selectedSignal: signal }),
         setToast: (message) => set({ toast: message }),
 
         addNode: () => {
           pushHistory()
-          const node = defaultNode(get().nodes.length)
+          const node = defaultNode(get().nodes.length, get().activeRegion)
           set({
             nodes: [...get().nodes, node],
             groupLabels: pruneGroupLabels(get().groupLabels, [...get().nodes, node]),
@@ -549,7 +587,7 @@ export const usePipelineStore = create<PipelineState>()(
         },
 
         setNodeTypeQuantity: (typeName, quantity) => {
-          const result = applyNodeTypeQuantity(get().nodes, get().edges, typeName, quantity)
+          const result = applyNodeTypeQuantity(get().nodes, get().edges, typeName, quantity, get().activeRegion)
           if ('error' in result) {
             set({ toast: result.error })
             return
@@ -557,7 +595,11 @@ export const usePipelineStore = create<PipelineState>()(
           pushHistory()
           const remainingIds = new Set(result.nodes.map((node) => node.id))
           const keptSelection = get().selectedNodeIds.filter((id) => remainingIds.has(id))
-          const fallbackId = result.nodes.find((node) => node.nodeType === result.typeName)?.id
+          const regionMembers = result.nodes.filter(
+            (node) =>
+              node.nodeType === result.typeName && regionAt(node.position[0], node.position[2]) === get().activeRegion,
+          )
+          const fallbackId = regionMembers[regionMembers.length - 1]?.id
           set({
             nodes: result.nodes,
             edges: result.edges,
@@ -581,7 +623,11 @@ export const usePipelineStore = create<PipelineState>()(
             id: createId('label'),
             text: cleaned,
             nodeIds: [],
-            position: clampLabelPosition(defaultGroupLabelPosition(get().groupLabels.length)),
+            position: clampLabelPosition((() => {
+              const fallback = defaultGroupLabelPosition(get().groupLabels.length)
+              const center = regionCenter(get().activeRegion)
+              return [fallback[0] + center.x, fallback[1], fallback[2] + center.z]
+            })()),
             color: get().labelColor,
             fontSize: clampLabelFontSize(get().labelFontSize),
           }
@@ -823,6 +869,7 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpinSpeed: DEFAULT_SPIN_SPEED,
             cameraView: null,
             cameraSyncId: get().cameraSyncId + 1,
+            activeRegion: DEFAULT_REGION,
             presetId: OBSERVABILITY_PRESET.id,
             savedPipelineId: null,
             savedPipelineName: null,
@@ -944,6 +991,7 @@ export const usePipelineStore = create<PipelineState>()(
             spinSpeed: clampSpinSpeed(state.spinSpeed),
             nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
             cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
+            activeRegion: clampRegion(state.activeRegion),
             trafficMode: state.trafficMode,
             viewMode: state.viewMode,
             alertActive: state.alertActive,
@@ -978,6 +1026,7 @@ export const usePipelineStore = create<PipelineState>()(
         spinSpeed: clampSpinSpeed(state.spinSpeed),
         nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
         cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
+        activeRegion: clampRegion(state.activeRegion),
         editMode: state.editMode,
         editorWidth: clampEditorWidth(state.editorWidth),
         toolbarVisible: state.toolbarVisible,
@@ -1023,6 +1072,15 @@ export const usePipelineStore = create<PipelineState>()(
         const spinSpeed = readSpinSpeed(persisted) ?? current.spinSpeed
         const nodeSpinSpeed = readNodeSpinSpeed(persisted) ?? spinSpeed
         const cameraView = readCameraView(persisted)
+        const activeRegion =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'activeRegion' in persisted &&
+          typeof (persisted as { activeRegion?: unknown }).activeRegion === 'number'
+            ? clampRegion((persisted as { activeRegion: number }).activeRegion)
+            : cameraView
+              ? regionAt(cameraView.targetX ?? 0, cameraView.targetZ ?? 0)
+              : current.activeRegion
         const editMode = readBoolean(persisted, 'editMode') ?? current.editMode
         const editorWidth = readEditorWidth(persisted) ?? current.editorWidth
         const toolbarVisible = readBoolean(persisted, 'toolbarVisible') ?? current.toolbarVisible
@@ -1085,6 +1143,7 @@ export const usePipelineStore = create<PipelineState>()(
           spinSpeed,
           nodeSpinSpeed,
           cameraView,
+          activeRegion,
           editMode,
           editorWidth,
           toolbarVisible,

@@ -1,5 +1,5 @@
 import { OBSERVABILITY_PRESET, STARTER_PRESET } from '../data/presets'
-import { clampNodePosition } from './constants'
+import { clampNodePosition, clampRegion, regionAt, regionCenter } from './constants'
 import { createId } from './ids'
 import type { EdgeConfig, NodeConfig, Vec3 } from '../types/pipeline'
 
@@ -28,6 +28,11 @@ export function nodeTypeName(node: NodeConfig): string {
 export function nodesOfType(nodes: NodeConfig[], typeName: string): NodeConfig[] {
   const key = typeKey(typeName)
   return nodes.filter((node) => typeKey(nodeTypeName(node)) === key)
+}
+
+export function nodesOfTypeInRegion(nodes: NodeConfig[], typeName: string, region: number): NodeConfig[] {
+  const id = clampRegion(region)
+  return nodesOfType(nodes, typeName).filter((node) => regionAt(node.position[0], node.position[2]) === id)
 }
 
 export function resolveTypeName(nodes: NodeConfig[], requested: string): string {
@@ -91,19 +96,23 @@ export function applyNodeTypeQuantity(
   edges: EdgeConfig[],
   requestedType: string,
   quantity: number,
+  region = 5,
 ): { nodes: NodeConfig[]; edges: EdgeConfig[]; typeName: string; quantity: number } | { error: string } {
   const typeName = resolveTypeName(nodes, requestedType)
   if (!typeName) return { error: 'Enter a node type.' }
 
+  const activeRegion = clampRegion(region)
+  const origin = regionCenter(activeRegion)
   const nextQuantity = clampNodeQuantity(quantity)
-  const current = nodesOfType(nodes, typeName)
+  const typed = nodesOfType(nodes, typeName)
+  const current = nodesOfTypeInRegion(nodes, typeName, activeRegion)
   const template = templateForType(nodes, typeName)
   const templateEdges = current[0]
     ? edges.filter((edge) => edge.source === current[0].id || edge.target === current[0].id)
     : []
 
   let nextNodes = nodes.map((node) =>
-    current.some((member) => member.id === node.id) ? { ...node, nodeType: typeName } : node,
+    typed.some((member) => member.id === node.id) ? { ...node, nodeType: typeName } : node,
   )
   let nextEdges = [...edges]
 
@@ -113,12 +122,12 @@ export function applyNodeTypeQuantity(
       id: createId('node'),
       nodeType: typeName,
       label: typeName,
-      position: clampNodePosition(template.position),
+      position: clampNodePosition([origin.x, template.position[1], origin.z]),
     }
     nextNodes = [...nextNodes, created]
   }
 
-  let members = nodesOfType(nextNodes, typeName)
+  let members = nodesOfTypeInRegion(nextNodes, typeName, activeRegion)
 
   if (members.length < nextQuantity) {
     const anchor = members[0]
@@ -146,24 +155,24 @@ export function applyNodeTypeQuantity(
         })
       }
     }
-    members = nodesOfType(nextNodes, typeName)
+    members = nodesOfTypeInRegion(nextNodes, typeName, activeRegion)
   }
 
   if (members.length > nextQuantity) {
     const removed = new Set(members.slice(nextQuantity).map((node) => node.id))
     nextNodes = nextNodes.filter((node) => !removed.has(node.id))
     nextEdges = nextEdges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target))
-    members = nodesOfType(nextNodes, typeName)
   }
 
-  const memberIds = new Set(members.map((node) => node.id))
+  const allMembers = nodesOfType(nextNodes, typeName)
+  const memberIds = new Set(allMembers.map((node) => node.id))
   nextNodes = nextNodes.map((node) => {
     if (!memberIds.has(node.id)) return node
-    const index = members.findIndex((member) => member.id === node.id)
+    const index = allMembers.findIndex((member) => member.id === node.id)
     return {
       ...node,
       nodeType: typeName,
-      label: replicaLabel(typeName, index, members.length),
+      label: replicaLabel(typeName, index, allMembers.length),
     }
   })
 

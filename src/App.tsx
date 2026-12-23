@@ -4,6 +4,7 @@ import { ControlBar } from './components/ControlBar'
 import { EditorPanel } from './components/EditorPanel'
 import { PipelineScene2D } from './components/PipelineScene2D'
 import { PipelineScene3D, type PipelineSceneHandle } from './components/PipelineScene3D'
+import { RegionsControl } from './components/RegionsControl'
 import { SignalLegend } from './components/SignalLegend'
 import { SnapHeightControl } from './components/SnapHeightControl'
 import { clampEditorWidth } from './lib/constants'
@@ -123,6 +124,7 @@ export default function App() {
                   Incident active
                 </div>
               )}
+              <RegionsControl />
             </div>
 
             {(selectedNodeIds?.length ?? 0) > 1 ? (

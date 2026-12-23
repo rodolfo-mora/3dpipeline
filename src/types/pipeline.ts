@@ -127,6 +127,7 @@ export interface PipelineSnapshot {
   spinSpeed?: number
   nodeSpinSpeed?: number
   cameraView?: CameraView | null
+  activeRegion?: number
   trafficMode?: TrafficMode
   viewMode?: ViewMode
   alertActive?: boolean
@@ -166,6 +167,8 @@ export interface CameraView {
   theta: number
   phi: number
   radius: number
+  targetX?: number
+  targetZ?: number
 }
 
 export const COLOR_PALETTE = [

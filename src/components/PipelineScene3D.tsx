@@ -26,6 +26,10 @@ import {
   clampNodePosition,
   snapNodeToGrid,
   defaultCameraView,
+  REGION_SIZE,
+  WORLD_LIMIT,
+  clampRegion,
+  regionCenter,
 } from '../lib/constants'
 import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
@@ -116,6 +120,8 @@ interface OrbitState {
   theta: number
   phi: number
   radius: number
+  targetX: number
+  targetZ: number
   dragging: boolean
   moved: boolean
   lastX: number
@@ -152,13 +158,35 @@ interface LabelDragState {
 }
 
 function applyCamera(camera: THREE.PerspectiveCamera, orbit: OrbitState): void {
-  const { theta, phi, radius } = orbit
+  const { theta, phi, radius, targetX, targetZ } = orbit
   camera.position.set(
-    radius * Math.sin(phi) * Math.sin(theta),
+    targetX + radius * Math.sin(phi) * Math.sin(theta),
     radius * Math.cos(phi),
-    radius * Math.sin(phi) * Math.cos(theta),
+    targetZ + radius * Math.sin(phi) * Math.cos(theta),
   )
-  camera.lookAt(0, -0.38, 0.15)
+  camera.lookAt(targetX, -0.38, targetZ + 0.15)
+}
+
+function createRegionGuides(): THREE.LineSegments {
+  const inner = REGION_SIZE / 2
+  const outer = WORLD_LIMIT
+  const y = GRID_Y + 0.01
+  const points: number[] = []
+  const addLine = (x1: number, z1: number, x2: number, z2: number) => {
+    points.push(x1, y, z1, x2, y, z2)
+  }
+  for (const edge of [-inner, inner]) {
+    addLine(edge, -outer, edge, outer)
+    addLine(-outer, edge, outer, edge)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  const material = new THREE.LineBasicMaterial({
+    color: 0x69bfe0,
+    transparent: true,
+    opacity: 0.28,
+  })
+  return new THREE.LineSegments(geometry, material)
 }
 
 export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function PipelineScene3D(_, ref) {
@@ -356,11 +384,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     key.castShadow = true
     key.shadow.mapSize.set(2048, 2048)
     key.shadow.camera.near = 1
-    key.shadow.camera.far = 52
-    key.shadow.camera.left = -20
-    key.shadow.camera.right = 20
-    key.shadow.camera.top = 20
-    key.shadow.camera.bottom = -20
+    key.shadow.camera.far = 72
+    key.shadow.camera.left = -24
+    key.shadow.camera.right = 24
+    key.shadow.camera.top = 24
+    key.shadow.camera.bottom = -24
     key.shadow.bias = -0.00028
     key.shadow.normalBias = 0.022
     key.shadow.radius = 3.2
@@ -400,6 +428,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       gridMaterial.opacity = 0.78
     }
     scene.add(grid)
+    const regionGuides = createRegionGuides()
+    scene.add(regionGuides)
+    scene.add(key.target)
 
     const nodesGroup = new THREE.Group()
     const edgesGroup = new THREE.Group()
@@ -413,10 +444,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const fallbackCamera = defaultCameraView(container.clientWidth)
     const storedCamera = usePipelineStore.getState().cameraView
     const initialCamera = storedCamera ? clampCameraView(storedCamera) : fallbackCamera
+    const initialCenter = regionCenter(usePipelineStore.getState().activeRegion)
     const orbit: OrbitState = {
       theta: initialCamera.theta,
       phi: initialCamera.phi,
       radius: initialCamera.radius,
+      targetX: initialCenter.x,
+      targetZ: initialCenter.z,
       dragging: false,
       moved: false,
       lastX: 0,
@@ -464,7 +498,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
     let cameraSaveTimer = 0
     let lastCameraSave = 0
-    applyCamera(camera, orbit)
+    const applyOrbit = () => {
+      applyCamera(camera, orbit)
+      key.position.set(orbit.targetX + 6.5, 15, orbit.targetZ + 8.5)
+      key.target.position.set(orbit.targetX, 0, orbit.targetZ)
+      key.target.updateMatrixWorld()
+      point.position.set(orbit.targetX, 8, orbit.targetZ + 4)
+    }
+    applyOrbit()
 
     const saveCameraView = (immediate = false) => {
       const write = () => {
@@ -473,6 +514,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           theta: orbit.theta,
           phi: orbit.phi,
           radius: orbit.radius,
+          targetX: orbit.targetX,
+          targetZ: orbit.targetZ,
         })
       }
       window.clearTimeout(cameraSaveTimer)
@@ -484,14 +527,22 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     const applyStoredCamera = () => {
+      window.clearTimeout(cameraSaveTimer)
       const next = usePipelineStore.getState().cameraView
       const view = next ? clampCameraView(next) : defaultCameraView(container.clientWidth)
+      const center = regionCenter(clampRegion(usePipelineStore.getState().activeRegion))
       orbit.theta = view.theta
       orbit.phi = view.phi
       orbit.radius = view.radius
-      applyCamera(camera, orbit)
+      orbit.targetX = center.x
+      orbit.targetZ = center.z
+      applyOrbit()
+      lastCameraSave = performance.now()
     }
     applyStoredCameraRef.current = applyStoredCamera
+    const unsubscribeCamera = usePipelineStore.subscribe((state, previous) => {
+      if (state.cameraSyncId !== previous.cameraSyncId) applyStoredCamera()
+    })
 
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
@@ -811,7 +862,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
       if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !labelDrag && !marquee) {
         orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
-        applyCamera(camera, orbit)
+        applyOrbit()
         if (performance.now() - lastCameraSave > 1200) saveCameraView()
       }
 
@@ -919,7 +970,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     const renderLiveCamera = () => {
-      applyCamera(camera, orbit)
+      applyOrbit()
       updateLabels()
       renderer.render(scene, camera)
     }
@@ -934,13 +985,21 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (!paintRecordFrame) throw new Error('3D canvas is not ready.')
       throwIfRecordingAborted(signal)
       saveCameraView(true)
-      const liveCamera = { theta: orbit.theta, phi: orbit.phi, radius: orbit.radius }
+      const liveCamera = {
+        theta: orbit.theta,
+        phi: orbit.phi,
+        radius: orbit.radius,
+        targetX: orbit.targetX,
+        targetZ: orbit.targetZ,
+      }
       const previousRatio = renderer.getPixelRatio()
       renderer.setPixelRatio(recordPixelRatio(quality))
       resize()
       orbit.theta = liveCamera.theta
       orbit.phi = liveCamera.phi
       orbit.radius = liveCamera.radius
+      orbit.targetX = liveCamera.targetX
+      orbit.targetZ = liveCamera.targetZ
       renderLiveCamera()
       try {
         await nextFrame()
@@ -948,12 +1007,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         orbit.theta = liveCamera.theta
         orbit.phi = liveCamera.phi
         orbit.radius = liveCamera.radius
+        orbit.targetX = liveCamera.targetX
+        orbit.targetZ = liveCamera.targetZ
         renderLiveCamera()
         await nextFrame()
         throwIfRecordingAborted(signal)
         orbit.theta = liveCamera.theta
         orbit.phi = liveCamera.phi
         orbit.radius = liveCamera.radius
+        orbit.targetX = liveCamera.targetX
+        orbit.targetZ = liveCamera.targetZ
         renderLiveCamera()
 
         const composite = document.createElement('canvas')
@@ -982,24 +1045,36 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const paintRecordFrame = paintRecordFrameRef.current
       if (!paintRecordFrame) throw new Error('3D canvas is not ready.')
       saveCameraView(true)
-      const liveCamera = { theta: orbit.theta, phi: orbit.phi, radius: orbit.radius }
+      const liveCamera = {
+        theta: orbit.theta,
+        phi: orbit.phi,
+        radius: orbit.radius,
+        targetX: orbit.targetX,
+        targetZ: orbit.targetZ,
+      }
       const previousRatio = renderer.getPixelRatio()
       renderer.setPixelRatio(recordPixelRatio(quality))
       resize()
       orbit.theta = liveCamera.theta
       orbit.phi = liveCamera.phi
       orbit.radius = liveCamera.radius
+      orbit.targetX = liveCamera.targetX
+      orbit.targetZ = liveCamera.targetZ
       renderLiveCamera()
       try {
         await nextFrame()
         orbit.theta = liveCamera.theta
         orbit.phi = liveCamera.phi
         orbit.radius = liveCamera.radius
+        orbit.targetX = liveCamera.targetX
+        orbit.targetZ = liveCamera.targetZ
         renderLiveCamera()
         await nextFrame()
         orbit.theta = liveCamera.theta
         orbit.phi = liveCamera.phi
         orbit.radius = liveCamera.radius
+        orbit.targetX = liveCamera.targetX
+        orbit.targetZ = liveCamera.targetZ
         renderLiveCamera()
 
         const composite = document.createElement('canvas')
@@ -1019,6 +1094,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         orbit.theta = liveCamera.theta
         orbit.phi = liveCamera.phi
         orbit.radius = liveCamera.radius
+        orbit.targetX = liveCamera.targetX
+        orbit.targetZ = liveCamera.targetZ
         renderLiveCamera()
       }
     }
@@ -1282,7 +1359,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.lastY = event.clientY
       orbit.theta -= dx * 0.0055
       orbit.phi = THREE.MathUtils.clamp(orbit.phi + dy * 0.0045, MIN_CAMERA_PHI, MAX_CAMERA_PHI)
-      applyCamera(camera, orbit)
+      applyOrbit()
       saveCameraView()
     }
 
@@ -1349,7 +1426,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
       orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.012, MIN_CAMERA_RADIUS, MAX_CAMERA_RADIUS)
-      applyCamera(camera, orbit)
+      applyOrbit()
       saveCameraView()
     }
 
@@ -1393,7 +1470,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             MAX_CAMERA_RADIUS,
           )
           orbit.pinchDistance = distance
-          applyCamera(camera, orbit)
+          applyOrbit()
           saveCameraView()
         }
         return
@@ -1426,6 +1503,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     return () => {
       disposed = true
+      unsubscribeCamera()
       saveCameraView(true)
       window.clearTimeout(cameraSaveTimer)
       window.cancelAnimationFrame(frameId)
@@ -1451,11 +1529,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       clearGroup(nodesGroup)
       clearGroup(edgesGroup)
       clearGroup(packetsGroup)
-      scene.remove(floor, grid, hemisphere, key, fill, rim, point, nodesGroup, edgesGroup, packetsGroup)
+      scene.remove(floor, grid, regionGuides, hemisphere, key, key.target, fill, rim, point, nodesGroup, edgesGroup, packetsGroup)
       floor.geometry.dispose()
       if (floor.material instanceof THREE.Material) floor.material.dispose()
       grid.geometry.dispose()
       disposeGridMaterial(grid)
+      regionGuides.geometry.dispose()
+      if (regionGuides.material instanceof THREE.Material) regionGuides.material.dispose()
       environmentMap.dispose()
       contactShadowMap.dispose()
       timer.dispose()

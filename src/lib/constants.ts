@@ -31,6 +31,40 @@ export const GRID_STEP = 1
 export const MIN_NODE_Y = GRID_Y + 0.64
 export const LABEL_Y_OFFSET = -1.12
 export const GROUP_LABEL_Y_OFFSET = 1.05
+export const REGION_SIZE = 32
+export const REGION_COUNT = 9
+export const DEFAULT_REGION = 5
+export const WORLD_LIMIT = 48
+export const REGION_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+
+export type RegionId = (typeof REGION_IDS)[number]
+
+export function clampWorldCoord(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.min(WORLD_LIMIT, Math.max(-WORLD_LIMIT, value))
+}
+
+export function clampRegion(value: number): RegionId {
+  if (!Number.isFinite(value)) return DEFAULT_REGION
+  const region = Math.round(value)
+  return REGION_IDS.includes(region as RegionId) ? (region as RegionId) : DEFAULT_REGION
+}
+
+export function regionCenter(region: number): { x: number; z: number } {
+  const id = clampRegion(region)
+  const col = (id - 1) % 3
+  const row = Math.floor((id - 1) / 3)
+  return {
+    x: (col - 1) * REGION_SIZE,
+    z: (row - 1) * REGION_SIZE,
+  }
+}
+
+export function regionAt(x: number, z: number): RegionId {
+  const col = Math.min(2, Math.max(0, Math.round(clampWorldCoord(x) / REGION_SIZE) + 1))
+  const row = Math.min(2, Math.max(0, Math.round(clampWorldCoord(z) / REGION_SIZE) + 1))
+  return clampRegion(row * 3 + col + 1)
+}
 
 export function clampNodeSize(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_NODE_SIZE
@@ -51,9 +85,9 @@ export function clampNodePosition(
   nodeSize = DEFAULT_NODE_SIZE,
 ): [number, number, number] {
   return [
-    Math.min(16, Math.max(-16, position[0])),
+    clampWorldCoord(position[0]),
     Math.min(8, Math.max(minNodeY(nodeSize), position[1])),
-    Math.min(16, Math.max(-16, position[2])),
+    clampWorldCoord(position[2]),
   ]
 }
 
@@ -71,9 +105,9 @@ export function snapNodeToGrid(
 
 export function clampLabelPosition(position: [number, number, number]): [number, number, number] {
   return [
-    Math.min(16, Math.max(-16, position[0])),
+    clampWorldCoord(position[0]),
     Math.min(8, Math.max(GRID_Y + 0.2, position[1])),
-    Math.min(16, Math.max(-16, position[2])),
+    clampWorldCoord(position[2]),
   ]
 }
 
@@ -93,18 +127,34 @@ export function clampEditorWidth(value: number, viewportWidth = MAX_EDITOR_WIDTH
   return Math.min(maxWidth, Math.max(MIN_EDITOR_WIDTH, Math.round(value)))
 }
 
-export function defaultCameraView(width = 1200): { theta: number; phi: number; radius: number } {
+export function defaultCameraView(width = 1200): {
+  theta: number
+  phi: number
+  radius: number
+  targetX: number
+  targetZ: number
+} {
   return {
     theta: DEFAULT_CAMERA_THETA,
     phi: DEFAULT_CAMERA_PHI,
     radius: width < 700 ? MOBILE_CAMERA_RADIUS : DEFAULT_CAMERA_RADIUS,
+    targetX: 0,
+    targetZ: 0,
   }
 }
 
-export function clampCameraView(view: { theta: number; phi: number; radius: number }): {
+export function clampCameraView(view: {
   theta: number
   phi: number
   radius: number
+  targetX?: number
+  targetZ?: number
+}): {
+  theta: number
+  phi: number
+  radius: number
+  targetX: number
+  targetZ: number
 } {
   return {
     theta: Number.isFinite(view.theta) ? view.theta : DEFAULT_CAMERA_THETA,
@@ -114,6 +164,8 @@ export function clampCameraView(view: { theta: number; phi: number; radius: numb
     radius: Number.isFinite(view.radius)
       ? Math.min(MAX_CAMERA_RADIUS, Math.max(MIN_CAMERA_RADIUS, view.radius))
       : DEFAULT_CAMERA_RADIUS,
+    targetX: clampWorldCoord(view.targetX ?? 0),
+    targetZ: clampWorldCoord(view.targetZ ?? 0),
   }
 }
 export const NORMAL_EPS = 14280

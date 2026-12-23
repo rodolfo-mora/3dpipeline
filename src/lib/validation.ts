@@ -147,6 +147,12 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
     return false
   }
   if (value.cameraView !== undefined && value.cameraView !== null && !isCameraView(value.cameraView)) return false
+  if (
+    value.activeRegion !== undefined &&
+    (typeof value.activeRegion !== 'number' || !Number.isInteger(value.activeRegion) || value.activeRegion < 1 || value.activeRegion > 9)
+  ) {
+    return false
+  }
   if (value.trafficMode !== undefined && !isTrafficMode(value.trafficMode)) return false
   if (value.viewMode !== undefined && !isViewMode(value.viewMode)) return false
   if (value.alertActive !== undefined && typeof value.alertActive !== 'boolean') return false
@@ -198,6 +204,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       spinSpeed: parsed.spinSpeed,
       nodeSpinSpeed: parsed.nodeSpinSpeed,
       cameraView: parsed.cameraView,
+      activeRegion: parsed.activeRegion,
       trafficMode: parsed.trafficMode,
       viewMode: parsed.viewMode,
       alertActive: parsed.alertActive,
