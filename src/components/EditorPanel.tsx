@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, Plus, Trash2, Undo2, X } from 'lucide-react'
+import { ChevronDown, Plus, Trash2, Undo2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode, type RefObject } from 'react'
 import {
   MAX_LABEL_DISTANCE,
@@ -45,7 +45,6 @@ const EDITOR_TABS = [
   { id: 'nodes', label: 'Nodes' },
   { id: 'vectors', label: 'Vectors' },
   { id: 'labels', label: 'Labels' },
-  { id: 'traffic', label: 'Traffic' },
   { id: 'save', label: 'Save' },
   { id: 'export', label: 'Export' },
 ] as const
@@ -264,15 +263,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const setThemePanel = usePipelineStore((state) => state.setThemePanel)
   const setThemeAccent = usePipelineStore((state) => state.setThemeAccent)
   const undo = usePipelineStore((state) => state.undo)
-  const trafficMode = usePipelineStore((state) => state.trafficMode)
-  const alertActive = usePipelineStore((state) => state.alertActive)
-  const alertSourceId = usePipelineStore((state) => state.alertSourceId)
-  const alertTargetId = usePipelineStore((state) => state.alertTargetId)
   const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
-  const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
-  const toggleAlert = usePipelineStore((state) => state.toggleAlert)
-  const setAlertSourceId = usePipelineStore((state) => state.setAlertSourceId)
-  const setAlertTargetId = usePipelineStore((state) => state.setAlertTargetId)
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null
@@ -337,7 +328,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-1 border-b border-[var(--theme-border)] px-3 py-2">
+      <div className="grid grid-cols-3 gap-1 border-b border-[var(--theme-border)] px-3 py-2">
         {EDITOR_TABS.map((entry) => (
           <button
             key={entry.id}
@@ -361,10 +352,6 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
 
             <CollapsibleSection title="Floor">
               <ColorField value={floorColor} onChange={setFloorColor} />
-            </CollapsibleSection>
-
-            <CollapsibleSection title="Node label color">
-              <ColorField value={labelColor} onChange={setLabelColor} />
             </CollapsibleSection>
 
             <CollapsibleSection title="Theme" className="space-y-3">
@@ -413,78 +400,85 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               </div>
             </CollapsibleSection>
 
-            <CollapsibleSection title="Node label size">
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={MIN_LABEL_FONT_SIZE}
-                  max={MAX_LABEL_FONT_SIZE}
-                  step={1}
-                  value={labelFontSize}
-                  onChange={(event) => setLabelFontSize(Number(event.target.value))}
-                  className="min-w-0 flex-1"
-                  aria-label="Node label size"
-                />
-                <input
-                  type="number"
-                  min={MIN_LABEL_FONT_SIZE}
-                  max={MAX_LABEL_FONT_SIZE}
-                  step={1}
-                  value={labelFontSize}
-                  onChange={(event) => setLabelFontSize(Number(event.target.value))}
-                  className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
-                  aria-label="Node label size in pixels"
-                />
+            <CollapsibleSection title="Node" className="space-y-3">
+              <div>
+                <FieldLabel>Label color</FieldLabel>
+                <ColorField value={labelColor} onChange={setLabelColor} />
               </div>
-            </CollapsibleSection>
-
-            <CollapsibleSection title="Node label distance">
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={MIN_LABEL_DISTANCE}
-                  max={MAX_LABEL_DISTANCE}
-                  step={0.05}
-                  value={resolvedLabelDistance}
-                  onChange={(event) => setLabelDistance(Number(event.target.value))}
-                  className="min-w-0 flex-1"
-                  aria-label="Node label distance"
-                />
-                <input
-                  type="number"
-                  min={MIN_LABEL_DISTANCE}
-                  max={MAX_LABEL_DISTANCE}
-                  step={0.05}
-                  value={resolvedLabelDistance}
-                  onChange={(event) => setLabelDistance(Number(event.target.value))}
-                  className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
-                  aria-label="Node label distance multiplier"
-                />
+              <div>
+                <FieldLabel>Label size</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={MIN_LABEL_FONT_SIZE}
+                    max={MAX_LABEL_FONT_SIZE}
+                    step={1}
+                    value={labelFontSize}
+                    onChange={(event) => setLabelFontSize(Number(event.target.value))}
+                    className="min-w-0 flex-1"
+                    aria-label="Node label size"
+                  />
+                  <input
+                    type="number"
+                    min={MIN_LABEL_FONT_SIZE}
+                    max={MAX_LABEL_FONT_SIZE}
+                    step={1}
+                    value={labelFontSize}
+                    onChange={(event) => setLabelFontSize(Number(event.target.value))}
+                    className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                    aria-label="Node label size in pixels"
+                  />
+                </div>
               </div>
-            </CollapsibleSection>
-
-            <CollapsibleSection title="Node size">
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={MIN_NODE_SIZE}
-                  max={MAX_NODE_SIZE}
-                  step={0.05}
-                  value={resolvedNodeSize}
-                  onChange={(event) => setNodeSize(Number(event.target.value))}
-                  className="min-w-0 flex-1"
-                  aria-label="Node size"
-                />
-                <input
-                  type="number"
-                  min={MIN_NODE_SIZE}
-                  max={MAX_NODE_SIZE}
-                  step={0.05}
-                  value={resolvedNodeSize}
-                  onChange={(event) => setNodeSize(Number(event.target.value))}
-                  className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
-                  aria-label="Node size multiplier"
-                />
+              <div>
+                <FieldLabel>Label distance</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={MIN_LABEL_DISTANCE}
+                    max={MAX_LABEL_DISTANCE}
+                    step={0.05}
+                    value={resolvedLabelDistance}
+                    onChange={(event) => setLabelDistance(Number(event.target.value))}
+                    className="min-w-0 flex-1"
+                    aria-label="Node label distance"
+                  />
+                  <input
+                    type="number"
+                    min={MIN_LABEL_DISTANCE}
+                    max={MAX_LABEL_DISTANCE}
+                    step={0.05}
+                    value={resolvedLabelDistance}
+                    onChange={(event) => setLabelDistance(Number(event.target.value))}
+                    className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                    aria-label="Node label distance multiplier"
+                  />
+                </div>
+              </div>
+              <div>
+                <FieldLabel>Size</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={MIN_NODE_SIZE}
+                    max={MAX_NODE_SIZE}
+                    step={0.05}
+                    value={resolvedNodeSize}
+                    onChange={(event) => setNodeSize(Number(event.target.value))}
+                    className="min-w-0 flex-1"
+                    aria-label="Node size"
+                  />
+                  <input
+                    type="number"
+                    min={MIN_NODE_SIZE}
+                    max={MAX_NODE_SIZE}
+                    step={0.05}
+                    value={resolvedNodeSize}
+                    onChange={(event) => setNodeSize(Number(event.target.value))}
+                    className="w-14 rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                    aria-label="Node size multiplier"
+                  />
+                </div>
               </div>
             </CollapsibleSection>
           </>
@@ -725,83 +719,6 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
         ) : (
           <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a node to edit its name, color, and shape.</p>
         )}
-          </>
-        )}
-
-        {tab === 'traffic' && (
-          <>
-            <CollapsibleSection title="Load">
-              <button
-                type="button"
-                onClick={toggleTrafficMode}
-                title={
-                  trafficMode === 'high'
-                    ? 'Return packet volume and speed to normal traffic'
-                    : 'Increase packets, speed, and the EPS counter'
-                }
-                className={`inline-flex w-full items-center justify-center rounded-[5px] border px-2 py-1.5 font-mono text-[10px] ${
-                  trafficMode === 'high'
-                    ? 'border-[#E9BC67] text-[#E9BC67]'
-                    : 'border-[var(--theme-border)] text-[var(--theme-text)]'
-                }`}
-              >
-                {trafficMode === 'high' ? 'High Load Spike' : 'Normal Traffic'}
-              </button>
-            </CollapsibleSection>
-
-            <CollapsibleSection title="Alert" className="space-y-2">
-              <button
-                type="button"
-                onClick={toggleAlert}
-                title={
-                  alertActive
-                    ? 'Clear the active incident'
-                    : 'Send an alert from the chosen source to the destination'
-                }
-                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border px-2 py-1.5 font-mono text-[10px] ${
-                  alertActive
-                    ? 'border-[#F27570] text-[#F27570]'
-                    : 'border-[var(--theme-border)] text-[var(--theme-text)]'
-                }`}
-              >
-                <AlertTriangle size={12} />
-                {alertActive ? 'Resolve Alert' : 'Trigger Alert'}
-              </button>
-              <div>
-                <FieldLabel>From</FieldLabel>
-                <select
-                  value={alertSourceId ?? ''}
-                  onChange={(event) => setAlertSourceId(event.target.value || null)}
-                  title="Choose the node where the alert starts"
-                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none"
-                  aria-label="Alert source"
-                >
-                  <option value="">Source</option>
-                  {nodes.map((node) => (
-                    <option key={node.id} value={node.id}>
-                      {node.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <FieldLabel>To</FieldLabel>
-                <select
-                  value={alertTargetId ?? ''}
-                  onChange={(event) => setAlertTargetId(event.target.value || null)}
-                  title="Choose the node where the alert ends"
-                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none"
-                  aria-label="Alert destination"
-                >
-                  <option value="">Destination</option>
-                  {nodes.map((node) => (
-                    <option key={node.id} value={node.id}>
-                      {node.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </CollapsibleSection>
           </>
         )}
 

@@ -1,4 +1,4 @@
-import { Activity, Box, Grid3x3, PanelRight, Pause, Play, Square } from 'lucide-react'
+import { Activity, AlertTriangle, Box, Grid3x3, PanelRight, Pause, Play, Square } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useEpsCounter } from '../hooks/useEpsCounter'
 import { MAX_SPIN_SPEED, MIN_SPIN_SPEED } from '../lib/constants'
@@ -21,6 +21,9 @@ export function ControlBar() {
   const viewMode = usePipelineStore((state) => state.viewMode)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
+  const alertSourceId = usePipelineStore((state) => state.alertSourceId)
+  const alertTargetId = usePipelineStore((state) => state.alertTargetId)
+  const nodes = usePipelineStore((state) => state.nodes)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
@@ -30,6 +33,10 @@ export function ControlBar() {
   const toggleEditMode = usePipelineStore((state) => state.toggleEditMode)
   const toggleSnapToGrid = usePipelineStore((state) => state.toggleSnapToGrid)
   const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
+  const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
+  const toggleAlert = usePipelineStore((state) => state.toggleAlert)
+  const setAlertSourceId = usePipelineStore((state) => state.setAlertSourceId)
+  const setAlertTargetId = usePipelineStore((state) => state.setAlertTargetId)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
   const toggleNodeSpin = usePipelineStore((state) => state.toggleNodeSpin)
   const setSpinSpeed = usePipelineStore((state) => state.setSpinSpeed)
@@ -115,6 +122,78 @@ export function ControlBar() {
                 <Grid3x3 size={12} />
                 {snapToGrid === true ? 'Stop snap' : 'Snap grid'}
               </button>
+            </Tooltip>
+          </ToolbarGroup>
+
+          <ToolbarGroup label="Traffic">
+            <Tooltip
+              text={
+                trafficMode === 'high'
+                  ? 'Return packet volume and speed to normal traffic'
+                  : 'Increase packets, speed, and the EPS counter'
+              }
+              align="start"
+            >
+              <button
+                type="button"
+                onClick={toggleTrafficMode}
+                className={`${idleButton} ${trafficMode === 'high' ? 'border-[#E9BC67] text-[#E9BC67]' : ''}`}
+              >
+                {trafficMode === 'high' ? 'High Load Spike' : 'Normal Traffic'}
+              </button>
+            </Tooltip>
+            <Tooltip
+              text={
+                alertActive
+                  ? 'Clear the active incident'
+                  : 'Send an alert from the chosen source to the destination'
+              }
+              align="start"
+            >
+              <button
+                type="button"
+                onClick={toggleAlert}
+                className={`${idleButton} ${alertActive ? 'border-[#F27570] text-[#F27570]' : ''}`}
+              >
+                <AlertTriangle size={12} />
+                {alertActive ? 'Resolve Alert' : 'Trigger Alert'}
+              </button>
+            </Tooltip>
+            <Tooltip text="Choose the node where the alert starts" align="start">
+              <label className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+                From
+                <select
+                  value={alertSourceId ?? ''}
+                  onChange={(event) => setAlertSourceId(event.target.value || null)}
+                  className="max-w-[120px] rounded-[4px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-1 py-0.5 font-mono text-[10px] text-[var(--theme-text)]"
+                  aria-label="Alert source"
+                >
+                  <option value="">Source</option>
+                  {nodes.map((node) => (
+                    <option key={node.id} value={node.id}>
+                      {node.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </Tooltip>
+            <Tooltip text="Choose the node where the alert ends" align="start">
+              <label className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+                To
+                <select
+                  value={alertTargetId ?? ''}
+                  onChange={(event) => setAlertTargetId(event.target.value || null)}
+                  className="max-w-[120px] rounded-[4px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-1 py-0.5 font-mono text-[10px] text-[var(--theme-text)]"
+                  aria-label="Alert destination"
+                >
+                  <option value="">Destination</option>
+                  {nodes.map((node) => (
+                    <option key={node.id} value={node.id}>
+                      {node.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </Tooltip>
           </ToolbarGroup>
 
