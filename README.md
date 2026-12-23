@@ -3,7 +3,7 @@
 Interactive Three.js visualizer for system topologies, with a preloaded Observability Pipeline (OpenTelemetry, VictoriaStack, Grafana, AI SRE Agent, Alertmanager).
 
 ![3D Pipeline visualizer showing the observability topology](docs/screenshot.png)
-
+![2D Pipeline visualizer showing the observability topology](docs/screenshot2d.png)
 ## Run locally
 
 ```bash
