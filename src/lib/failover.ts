@@ -33,6 +33,20 @@ export function resolveInterruptEdgeId(edges: EdgeConfig[], interruptEdgeId: str
   return defaultInterruptEdgeId(edges)
 }
 
+export function randomInterruptCandidates(edges: EdgeConfig[], interruptedEdgeIds: string[]): EdgeConfig[] {
+  const available = primaryEdges(edges).filter((edge) => !interruptedEdgeIds.includes(edge.id))
+  const covered = available.filter((primary) =>
+    edges.some((edge) => isFailoverEdge(edge) && edge.failoverFor === primary.id),
+  )
+  return covered.length > 0 ? covered : available
+}
+
+export function pickRandomInterruptTarget(edges: EdgeConfig[], interruptedEdgeIds: string[]): string | null {
+  const candidates = randomInterruptCandidates(edges, interruptedEdgeIds)
+  if (candidates.length === 0) return null
+  return candidates[Math.floor(Math.random() * candidates.length)]?.id ?? null
+}
+
 export function pruneInterruptedEdgeIds(ids: string[] | undefined, edges: EdgeConfig[]): string[] {
   if (!ids?.length) return []
   const primaryIds = new Set(primaryEdges(edges).map((edge) => edge.id))

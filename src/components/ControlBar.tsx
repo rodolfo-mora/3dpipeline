@@ -24,8 +24,6 @@ export function ControlBar() {
   const alertSourceId = usePipelineStore((state) => state.alertSourceId)
   const alertTargetId = usePipelineStore((state) => state.alertTargetId)
   const nodes = usePipelineStore((state) => state.nodes)
-  const randomFailures = usePipelineStore((state) => state.randomFailures)
-  const toggleRandomFailures = usePipelineStore((state) => state.toggleRandomFailures)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const spinSpeed = usePipelineStore((state) => state.spinSpeed)
@@ -203,22 +201,6 @@ export function ControlBar() {
                   ))}
                 </select>
               </label>
-            </Tooltip>
-            <Tooltip
-              text={
-                randomFailures
-                  ? 'Stop random node failures and restore the failed node'
-                  : 'Fail nodes at random intervals so failover nodes can take over'
-              }
-              align="start"
-            >
-              <button
-                type="button"
-                onClick={toggleRandomFailures}
-                className={`${idleButton} ${randomFailures ? 'border-[#F27570] text-[#F27570]' : ''}`}
-              >
-                {randomFailures ? 'Stop failures' : 'Random failures'}
-              </button>
             </Tooltip>
           </ToolbarGroup>
 

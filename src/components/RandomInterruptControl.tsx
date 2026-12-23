@@ -5,30 +5,30 @@ import {
 } from '../lib/nodeFailover'
 import { usePipelineStore } from '../store/usePipelineStore'
 
-export function FailureControl() {
-  const randomFailures = usePipelineStore((state) => state.randomFailures)
+export function RandomInterruptControl() {
+  const randomInterrupts = usePipelineStore((state) => state.randomInterrupts)
   const failureIntervalMin = clampFailureInterval(usePipelineStore((state) => state.failureIntervalMin))
   const failureIntervalMax = clampFailureInterval(usePipelineStore((state) => state.failureIntervalMax))
-  const toggleRandomFailures = usePipelineStore((state) => state.toggleRandomFailures)
+  const toggleRandomInterrupts = usePipelineStore((state) => state.toggleRandomInterrupts)
   const setFailureIntervalMin = usePipelineStore((state) => state.setFailureIntervalMin)
   const setFailureIntervalMax = usePipelineStore((state) => state.setFailureIntervalMax)
 
   return (
     <div className="space-y-2">
       <p className="font-mono text-[10px] text-[var(--theme-muted)]">
-        Fail a node to stop its vectors and wake any failover node or vector watching it. Random failures wait a random
-        time in this range, fail a node, then recover it on the next tick.
+        Random interrupts wait a random time in this range, stop a primary vector, then restore it on the next tick.
+        Vectors with a failover path are preferred.
       </p>
       <button
         type="button"
-        onClick={toggleRandomFailures}
+        onClick={toggleRandomInterrupts}
         className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
-          randomFailures
-            ? 'border-[#F27570] text-[#F27570]'
+          randomInterrupts
+            ? 'border-[#E9BC67] text-[#E9BC67]'
             : 'border-[var(--theme-border)] text-[var(--theme-text)]'
         }`}
       >
-        {randomFailures ? 'Stop failures' : 'Random failures'}
+        {randomInterrupts ? 'Stop interrupts' : 'Random interrupts'}
       </button>
       <div>
         <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">
@@ -43,7 +43,7 @@ export function FailureControl() {
             value={failureIntervalMin}
             onChange={(event) => setFailureIntervalMin(Number(event.target.value))}
             className="min-w-0 flex-1"
-            aria-label="Minimum failure interval"
+            aria-label="Minimum interrupt interval"
           />
           <input
             type="number"
@@ -53,7 +53,7 @@ export function FailureControl() {
             value={failureIntervalMin}
             onChange={(event) => setFailureIntervalMin(Number(event.target.value))}
             className="w-12 rounded-[4px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-1 py-0.5 text-center font-mono text-[10px] text-[var(--theme-text)]"
-            aria-label="Minimum failure interval in seconds"
+            aria-label="Minimum interrupt interval in seconds"
           />
         </div>
       </div>
@@ -70,7 +70,7 @@ export function FailureControl() {
             value={failureIntervalMax}
             onChange={(event) => setFailureIntervalMax(Number(event.target.value))}
             className="min-w-0 flex-1"
-            aria-label="Maximum failure interval"
+            aria-label="Maximum interrupt interval"
           />
           <input
             type="number"
@@ -80,7 +80,7 @@ export function FailureControl() {
             value={failureIntervalMax}
             onChange={(event) => setFailureIntervalMax(Number(event.target.value))}
             className="w-12 rounded-[4px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-1 py-0.5 text-center font-mono text-[10px] text-[var(--theme-text)]"
-            aria-label="Maximum failure interval in seconds"
+            aria-label="Maximum interrupt interval in seconds"
           />
         </div>
       </div>

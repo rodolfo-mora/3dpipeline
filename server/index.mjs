@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdirSync, createReadStream, existsSync, statSync } from 'node:fs'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
@@ -20,12 +21,22 @@ db.exec(`
   )
 `)
 
+const pipelineColumns = db.prepare('PRAGMA table_info(pipelines)').all()
+if (!pipelineColumns.some((column) => column.name === 'share_token')) {
+  db.exec('ALTER TABLE pipelines ADD COLUMN share_token TEXT')
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS pipelines_share_token ON pipelines(share_token)')
+
 const listPipelines = db.prepare(
-  'SELECT id, name, created_at AS createdAt, updated_at AS updatedAt FROM pipelines ORDER BY updated_at DESC',
+  'SELECT id, name, share_token AS shareToken, created_at AS createdAt, updated_at AS updatedAt FROM pipelines ORDER BY updated_at DESC',
 )
 const getPipeline = db.prepare(
-  'SELECT id, name, snapshot, created_at AS createdAt, updated_at AS updatedAt FROM pipelines WHERE id = ?',
+  'SELECT id, name, snapshot, share_token AS shareToken, created_at AS createdAt, updated_at AS updatedAt FROM pipelines WHERE id = ?',
 )
+const getPipelineByShare = db.prepare(
+  'SELECT id, name, snapshot, share_token AS shareToken, created_at AS createdAt, updated_at AS updatedAt FROM pipelines WHERE share_token = ?',
+)
+const setShareToken = db.prepare('UPDATE pipelines SET share_token = ? WHERE id = ?')
 const insertPipeline = db.prepare(
   'INSERT INTO pipelines (id, name, snapshot, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
 )
@@ -89,6 +100,18 @@ function createId() {
   return `pipe-${crypto.randomUUID().slice(0, 8)}`
 }
 
+function createShareToken() {
+  return randomBytes(18).toString('base64url')
+}
+
+function uniqueShareToken() {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const token = createShareToken()
+    if (!getPipelineByShare.get(token)) return token
+  }
+  throw new Error('Could not create a share token.')
+}
+
 function parseSnapshot(raw) {
   return JSON.parse(raw)
 }
@@ -98,8 +121,27 @@ function toPipelineRecord(row) {
     id: row.id,
     name: row.name,
     snapshot: parseSnapshot(row.snapshot),
+    shareToken: row.shareToken ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+  }
+}
+
+function toPipelineSummary(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    shareToken: row.shareToken ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }
+}
+
+function toSharedPipeline(row) {
+  return {
+    token: row.shareToken,
+    name: row.name,
+    snapshot: parseSnapshot(row.snapshot),
   }
 }
 
@@ -110,7 +152,34 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/pipelines') {
-    sendJson(res, 200, { pipelines: listPipelines.all() })
+    sendJson(res, 200, { pipelines: listPipelines.all().map(toPipelineSummary) })
+    return
+  }
+
+  const shareMatch = url.pathname.match(/^\/api\/shares\/([^/]+)$/)
+  if (req.method === 'GET' && shareMatch) {
+    const token = decodeURIComponent(shareMatch[1])
+    const row = getPipelineByShare.get(token)
+    if (!row) {
+      sendJson(res, 404, { error: 'Shared pipeline not found.' })
+      return
+    }
+    sendJson(res, 200, toSharedPipeline(row))
+    return
+  }
+
+  const shareCreateMatch = url.pathname.match(/^\/api\/pipelines\/([^/]+)\/share$/)
+  if (req.method === 'POST' && shareCreateMatch) {
+    const id = decodeURIComponent(shareCreateMatch[1])
+    const existing = getPipeline.get(id)
+    if (!existing) {
+      sendJson(res, 404, { error: 'Pipeline not found.' })
+      return
+    }
+    if (!existing.shareToken) {
+      setShareToken.run(uniqueShareToken(), id)
+    }
+    sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
     return
   }
 
@@ -201,6 +270,7 @@ function serveStatic(req, res, url) {
 
   res.writeHead(200, {
     'Content-Type': MIME_TYPES[extname(filePath)] ?? 'application/octet-stream',
+    'Content-Security-Policy': "frame-ancestors *",
   })
   createReadStream(filePath).pipe(res)
 }

@@ -217,6 +217,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
     return false
   }
   if (value.randomFailures !== undefined && typeof value.randomFailures !== 'boolean') return false
+  if (value.randomInterrupts !== undefined && typeof value.randomInterrupts !== 'boolean') return false
   if (
     value.failureIntervalMin !== undefined &&
     !(typeof value.failureIntervalMin === 'number' && Number.isFinite(value.failureIntervalMin))
@@ -279,6 +280,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       failedNodeIds: parsed.failedNodeIds,
       failNodeId: parsed.failNodeId,
       randomFailures: parsed.randomFailures,
+      randomInterrupts: parsed.randomInterrupts ?? parsed.randomFailures,
       failureIntervalMin: parsed.failureIntervalMin,
       failureIntervalMax: parsed.failureIntervalMax,
     }

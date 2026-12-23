@@ -766,6 +766,14 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     const onPointerDown = (event: PointerEvent) => {
       if (event.button === 1) return
       canvas.setPointerCapture(event.pointerId)
+      if (usePipelineStore.getState().embedMode) {
+        usePipelineStore.getState().stopRegionAnimation()
+        panning = true
+        panLastX = event.clientX
+        panLastY = event.clientY
+        canvas.style.cursor = 'grabbing'
+        return
+      }
       const additive = event.shiftKey || event.metaKey || event.ctrlKey
       const pickedLabel = event.button === 0 ? pickLabel(event.clientX, event.clientY) : null
       if (pickedLabel) {

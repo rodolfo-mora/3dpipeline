@@ -1,8 +1,9 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import { clonePreset, getPresetById, OBSERVABILITY_PRESET } from '../data/presets'
 import { defaultAlertEndpoints, resolveAlertEndpoints } from '../lib/alerts'
 import {
+  pickRandomInterruptTarget,
   pruneInterruptedEdgeIds,
   resolveInterruptEdgeId,
 } from '../lib/failover'
@@ -12,7 +13,6 @@ import {
   defaultFailNodeId,
   normalizeFailureIntervalRange,
   normalizeNodes,
-  pickRandomFailureTarget,
   pruneFailedNodeIds,
   resolveFailNodeId,
 } from '../lib/nodeFailover'
@@ -61,6 +61,7 @@ import {
   syncGroupLabelsForNodes,
 } from '../lib/groupLabels'
 import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
+import { isEmbedPath } from '../lib/embed'
 import { DEFAULT_THEME } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
 import { normalizeEdges } from '../lib/links'
@@ -118,6 +119,7 @@ interface PipelineState {
   presetId: string
   savedPipelineId: string | null
   savedPipelineName: string | null
+  embedMode: boolean
   selectedNodeId: string | null
   selectedNodeIds: string[]
   selectedEdgeId: string | null
@@ -139,7 +141,7 @@ interface PipelineState {
   interruptEdgeId: string | null
   failedNodeIds: string[]
   failNodeId: string | null
-  randomFailures: boolean
+  randomInterrupts: boolean
   failureIntervalMin: number
   failureIntervalMax: number
   history: PipelineSnapshot[]
@@ -197,8 +199,8 @@ interface PipelineState {
   setFailNodeId: (id: string | null) => void
   toggleFailNode: () => void
   setNodeFailed: (id: string, failed: boolean) => void
-  toggleRandomFailures: () => void
-  advanceRandomFailure: () => void
+  toggleRandomInterrupts: () => void
+  advanceRandomInterrupt: () => void
   setFailureIntervalMin: (value: number) => void
   setFailureIntervalMax: (value: number) => void
   setToast: (message: string | null) => void
@@ -223,6 +225,7 @@ interface PipelineState {
   loadPreset: (presetId: string) => void
   importSnapshot: (snapshot: PipelineSnapshot) => void
   loadSavedPipeline: (id: string, name: string, snapshot: PipelineSnapshot) => void
+  loadSharedPipeline: (name: string, snapshot: PipelineSnapshot) => void
   setSavedPipeline: (id: string | null, name: string | null) => void
   exportSnapshot: () => PipelineSnapshot
 }
@@ -383,7 +386,7 @@ function sceneFromSnapshot(
     interruptEdgeId: string | null
     failedNodeIds: string[]
     failNodeId: string | null
-    randomFailures: boolean
+    randomInterrupts: boolean
     failureIntervalMin: number
     failureIntervalMax: number
     edges: EdgeConfig[]
@@ -463,7 +466,7 @@ function sceneFromSnapshot(
       snapshot.nodes,
       snapshot.failNodeId === undefined ? current.failNodeId : snapshot.failNodeId,
     ),
-    randomFailures: snapshot.randomFailures ?? current.randomFailures,
+    randomInterrupts: snapshot.randomInterrupts ?? snapshot.randomFailures ?? current.randomInterrupts,
     ...normalizeFailureIntervalRange(
       snapshot.failureIntervalMin === undefined ? current.failureIntervalMin : snapshot.failureIntervalMin,
       snapshot.failureIntervalMax === undefined ? current.failureIntervalMax : snapshot.failureIntervalMax,
@@ -528,6 +531,21 @@ const initial = (() => {
   return { nodes: normalizeNodes(cloned.nodes), edges: cloned.edges }
 })()
 
+const embedMode = typeof window !== 'undefined' && isEmbedPath()
+
+function memoryStorage() {
+  const data = new Map<string, string>()
+  return {
+    getItem: (name: string) => data.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      data.set(name, value)
+    },
+    removeItem: (name: string) => {
+      data.delete(name)
+    },
+  }
+}
+
 export const usePipelineStore = create<PipelineState>()(
   persist(
     (set, get) => {
@@ -567,6 +585,7 @@ export const usePipelineStore = create<PipelineState>()(
         presetId: OBSERVABILITY_PRESET.id,
         savedPipelineId: null,
         savedPipelineName: null,
+        embedMode,
         selectedNodeId: null,
         selectedNodeIds: [],
         selectedEdgeId: null,
@@ -588,7 +607,7 @@ export const usePipelineStore = create<PipelineState>()(
         interruptEdgeId: resolveInterruptEdgeId(initial.edges, 'e-otel-vl'),
         failedNodeIds: [],
         failNodeId: defaultFailNodeId(initial.nodes),
-        randomFailures: false,
+        randomInterrupts: false,
         failureIntervalMin: DEFAULT_FAILURE_INTERVAL_MIN,
         failureIntervalMax: DEFAULT_FAILURE_INTERVAL_MAX,
         history: [],
@@ -618,8 +637,14 @@ export const usePipelineStore = create<PipelineState>()(
             selectedEdgeId: id,
             ...nodeSelection(id ? [] : get().selectedNodeIds),
           }),
-        setEditMode: (open) => set({ editMode: open }),
-        toggleEditMode: () => set({ editMode: !get().editMode }),
+        setEditMode: (open) => {
+          if (get().embedMode) return
+          set({ editMode: open })
+        },
+        toggleEditMode: () => {
+          if (get().embedMode) return
+          set({ editMode: !get().editMode })
+        },
         setEditorWidth: (width) => set({ editorWidth: clampEditorWidth(width, window.innerWidth) }),
         setToolbarVisible: (visible) => set({ toolbarVisible: visible }),
         toggleToolbar: () => set({ toolbarVisible: !get().toolbarVisible }),
@@ -834,29 +859,29 @@ export const usePipelineStore = create<PipelineState>()(
           })
         },
 
-        toggleRandomFailures: () => {
-          const next = !get().randomFailures
+        toggleRandomInterrupts: () => {
+          const next = !get().randomInterrupts
           set({
-            randomFailures: next,
-            failedNodeIds: next ? get().failedNodeIds : [],
-            toast: next ? 'Random node failures started.' : 'Random node failures stopped.',
+            randomInterrupts: next,
+            interruptedEdgeIds: next ? get().interruptedEdgeIds : [],
+            toast: next ? 'Random flow interrupts started.' : 'Random flow interrupts stopped.',
           })
         },
 
-        advanceRandomFailure: () => {
-          if (!get().randomFailures) return
-          if (get().failedNodeIds.length > 0) {
-            set({ failedNodeIds: [] })
+        advanceRandomInterrupt: () => {
+          if (!get().randomInterrupts) return
+          if (get().interruptedEdgeIds.length > 0) {
+            set({ interruptedEdgeIds: [] })
             return
           }
-          const nextId = pickRandomFailureTarget(get().nodes, get().failedNodeIds)
+          const nextId = pickRandomInterruptTarget(get().edges, get().interruptedEdgeIds)
           if (!nextId) {
-            set({ toast: 'No node available to fail.' })
+            set({ toast: 'No vector available to interrupt.' })
             return
           }
           set({
-            failNodeId: nextId,
-            failedNodeIds: [nextId],
+            interruptEdgeId: nextId,
+            interruptedEdgeIds: [nextId],
           })
         },
 
@@ -1217,7 +1242,7 @@ export const usePipelineStore = create<PipelineState>()(
             interruptEdgeId: resolveInterruptEdgeId(cloned.edges, 'e-otel-vl'),
             failedNodeIds: [],
             failNodeId: defaultFailNodeId(cloned.nodes),
-            randomFailures: false,
+            randomInterrupts: false,
             alertActive: false,
             alertSourceId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).sourceId,
             alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
@@ -1262,7 +1287,7 @@ export const usePipelineStore = create<PipelineState>()(
             interruptEdgeId: resolveInterruptEdgeId(cloned.edges, null),
             failedNodeIds: [],
             failNodeId: defaultFailNodeId(cloned.nodes),
-            randomFailures: false,
+            randomInterrupts: false,
             alertActive: false,
             alertSourceId: defaultAlertEndpoints(cloned.nodes).sourceId,
             alertTargetId: defaultAlertEndpoints(cloned.nodes).targetId,
@@ -1324,6 +1349,33 @@ export const usePipelineStore = create<PipelineState>()(
           })
         },
 
+        loadSharedPipeline: (name, snapshot) => {
+          const nodeSize = snapshot.nodeSize === undefined ? get().nodeSize : clampNodeSize(snapshot.nodeSize)
+          set({
+            ...sceneFromSnapshot(snapshot, get()),
+            nodes: normalizeNodes(
+              structuredClone(snapshot.nodes).map((node) => ({
+                ...node,
+                position: clampNodePosition(node.position, nodeSize),
+              })),
+            ),
+            edges: normalizeEdges(structuredClone(snapshot.edges)),
+            groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes, {
+              color: snapshot.labelColor ?? get().labelColor,
+              fontSize: snapshot.labelFontSize ?? get().labelFontSize,
+            }),
+            presetId: 'custom',
+            savedPipelineId: null,
+            savedPipelineName: name,
+            embedMode: true,
+            editMode: false,
+            toolbarVisible: false,
+            ...nodeSelection([]),
+            selectedEdgeId: null,
+            toast: null,
+          })
+        },
+
         setSavedPipeline: (id, name) => set({ savedPipelineId: id, savedPipelineName: name }),
 
         exportSnapshot: () => {
@@ -1359,7 +1411,7 @@ export const usePipelineStore = create<PipelineState>()(
             interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
             failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
             failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
-            randomFailures: state.randomFailures,
+            randomInterrupts: state.randomInterrupts,
             failureIntervalMin: state.failureIntervalMin,
             failureIntervalMax: state.failureIntervalMax,
           }
@@ -1368,6 +1420,7 @@ export const usePipelineStore = create<PipelineState>()(
     },
     {
       name: STORAGE_KEY,
+      storage: createJSONStorage(() => (embedMode ? memoryStorage() : localStorage)),
       partialize: (state) => ({
         nodes: state.nodes,
         edges: state.edges,
@@ -1410,7 +1463,7 @@ export const usePipelineStore = create<PipelineState>()(
         interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
         failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
         failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
-        randomFailures: state.randomFailures,
+        randomInterrupts: state.randomInterrupts,
         failureIntervalMin: state.failureIntervalMin,
         failureIntervalMax: state.failureIntervalMax,
       }),
@@ -1599,7 +1652,10 @@ export const usePipelineStore = create<PipelineState>()(
                 : current.failNodeId
               : current.failNodeId,
           ),
-          randomFailures: readBoolean(persisted, 'randomFailures') ?? current.randomFailures,
+          randomInterrupts:
+            readBoolean(persisted, 'randomInterrupts') ??
+            readBoolean(persisted, 'randomFailures') ??
+            current.randomInterrupts,
           ...normalizeFailureIntervalRange(
             typeof persisted === 'object' &&
               persisted !== null &&

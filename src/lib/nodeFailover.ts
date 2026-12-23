@@ -96,20 +96,6 @@ export function nodeIsStandbyFailover(
   return isFailoverNode(node) && !failoverNodeIsActive(node, nodes, edges, failedNodeIds, interruptedEdgeIds)
 }
 
-export function randomFailureCandidates(nodes: NodeConfig[], failedNodeIds: string[]): NodeConfig[] {
-  const available = primaryNodes(nodes).filter((node) => !nodeIsFailed(node.id, failedNodeIds))
-  const covered = available.filter((primary) =>
-    nodes.some((node) => isFailoverNode(node) && node.failoverFor === primary.id),
-  )
-  return covered.length > 0 ? covered : available
-}
-
-export function pickRandomFailureTarget(nodes: NodeConfig[], failedNodeIds: string[]): string | null {
-  const candidates = randomFailureCandidates(nodes, failedNodeIds)
-  if (candidates.length === 0) return null
-  return candidates[Math.floor(Math.random() * candidates.length)]?.id ?? null
-}
-
 export function normalizeNodeFailoverFields(node: NodeConfig, nodes: NodeConfig[]): NodeConfig {
   if (!isFailoverNode(node)) {
     const { failoverFor: _failoverFor, kind: _kind, ...rest } = node

@@ -1303,6 +1303,17 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.lastY = event.clientY
       selectionLocked = false
 
+      if (usePipelineStore.getState().embedMode) {
+        nodeDrag = null
+        labelDrag = null
+        draggingNodeRef.current = false
+        draggingLabelRef.current = false
+        usePipelineStore.getState().stopRegionAnimation()
+        orbit.dragging = true
+        canvas.style.cursor = 'grabbing'
+        return
+      }
+
       const pickedLabel = pickLabel(event.clientX, event.clientY)
       if (pickedLabel) {
         const label = groupLabelsRef.current.find((entry) => entry.id === pickedLabel)
@@ -1522,7 +1533,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.dragging = false
       canvas.style.cursor = 'default'
       if (wasDrag) saveCameraView(true)
-      if (!wasDrag) hitTest(event.clientX, event.clientY, additiveSelect(event))
+      if (!wasDrag && !usePipelineStore.getState().embedMode) {
+        hitTest(event.clientX, event.clientY, additiveSelect(event))
+      }
     }
 
     const onWheel = (event: WheelEvent) => {

@@ -1,13 +1,16 @@
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { ControlBar } from './components/ControlBar'
 import { EditorPanel } from './components/EditorPanel'
+import { FlyoverBar } from './components/FlyoverBar'
 import { PipelineScene2D } from './components/PipelineScene2D'
 import { PipelineScene3D, type PipelineSceneHandle } from './components/PipelineScene3D'
 import { SignalLegend } from './components/SignalLegend'
 import { SnapHeightControl } from './components/SnapHeightControl'
 import { clampEditorWidth } from './lib/constants'
+import { embedShareToken } from './lib/embed'
 import { nextFailureDelayMs } from './lib/nodeFailover'
+import { getSharedPipeline } from './lib/pipelineApi'
 import { applyTheme } from './lib/theme'
 import { usePipelineStore } from './store/usePipelineStore'
 
@@ -30,10 +33,18 @@ export default function App() {
   const toast = usePipelineStore((state) => state.toast)
   const setToast = usePipelineStore((state) => state.setToast)
   const alertActive = usePipelineStore((state) => state.alertActive)
-  const randomFailures = usePipelineStore((state) => state.randomFailures)
+  const randomInterrupts = usePipelineStore((state) => state.randomInterrupts)
   const failureIntervalMin = usePipelineStore((state) => state.failureIntervalMin)
   const failureIntervalMax = usePipelineStore((state) => state.failureIntervalMax)
-  const advanceRandomFailure = usePipelineStore((state) => state.advanceRandomFailure)
+  const advanceRandomInterrupt = usePipelineStore((state) => state.advanceRandomInterrupt)
+  const embedMode = usePipelineStore((state) => state.embedMode)
+  const loadSharedPipeline = usePipelineStore((state) => state.loadSharedPipeline)
+  const playRegionAnimation = usePipelineStore((state) => state.playRegionAnimation)
+  const embedToken = embedMode ? embedShareToken() : null
+  const [embedStatus, setEmbedStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(
+    embedMode ? 'loading' : 'idle',
+  )
+  const [embedError, setEmbedError] = useState<string | null>(null)
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const connectionCount = selectedNode
@@ -45,23 +56,47 @@ export default function App() {
   }, [themeWindow, themePanel, themeAccent])
 
   useEffect(() => {
+    if (!embedMode || !embedToken) return
+    let cancelled = false
+    void getSharedPipeline(embedToken)
+      .then((shared) => {
+        if (cancelled) return
+        loadSharedPipeline(shared.name, shared.snapshot)
+        document.title = `${shared.name} · Pipeline embed`
+        setEmbedStatus('ready')
+        if ((shared.snapshot.animationStops?.length ?? 0) >= 2) {
+          playRegionAnimation()
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        const message = error instanceof Error ? error.message : 'Could not load the shared pipeline.'
+        setEmbedError(message)
+        setEmbedStatus('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [embedMode, embedToken, loadSharedPipeline, playRegionAnimation])
+
+  useEffect(() => {
     if (!toast) return
     const id = window.setTimeout(() => setToast(null), 2800)
     return () => window.clearTimeout(id)
   }, [toast, setToast])
 
   useEffect(() => {
-    if (!randomFailures) return
+    if (!randomInterrupts) return
     let timeoutId = 0
     const schedule = () => {
       timeoutId = window.setTimeout(() => {
-        advanceRandomFailure()
+        advanceRandomInterrupt()
         schedule()
       }, nextFailureDelayMs(failureIntervalMin, failureIntervalMax))
     }
     schedule()
     return () => window.clearTimeout(timeoutId)
-  }, [randomFailures, failureIntervalMin, failureIntervalMax, advanceRandomFailure])
+  }, [randomInterrupts, failureIntervalMin, failureIntervalMax, advanceRandomInterrupt])
 
   useEffect(() => {
     const onResize = () => {
@@ -106,6 +141,36 @@ export default function App() {
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onUp)
+  }
+
+  if (embedMode) {
+    return (
+      <div className="relative flex h-full flex-col bg-[var(--theme-window)] text-[var(--theme-text)]">
+        <main className="relative min-h-0 flex-1 p-1.5">
+          <div
+            className="relative h-full overflow-hidden rounded-[10px] border border-[var(--theme-border)]"
+            style={{ background: /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(backgroundColor) ? backgroundColor : '#070c0e' }}
+          >
+            {embedStatus === 'ready' ? (
+              <>
+                <div className="absolute inset-0">
+                  {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
+                </div>
+                <FlyoverBar />
+              </>
+            ) : (
+              <div className="flex h-full items-center justify-center px-4 text-center font-mono text-[11px] text-[var(--theme-muted)]">
+                {!embedToken
+                  ? 'This embed link is missing a share token.'
+                  : embedStatus === 'error'
+                    ? embedError ?? 'Could not load the shared pipeline.'
+                    : 'Loading shared pipeline…'}
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+    )
   }
 
   return (

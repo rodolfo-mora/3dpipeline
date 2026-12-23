@@ -1,7 +1,9 @@
-import { FolderOpen, Save, Trash2 } from 'lucide-react'
+import { Copy, FolderOpen, Link2, Save, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { PRESETS } from '../data/presets'
+import { embedIframeSnippet, embedUrl } from '../lib/embed'
 import {
+  createPipelineShare,
   createSavedPipeline,
   deleteSavedPipeline,
   getSavedPipeline,
@@ -28,6 +30,8 @@ export function TopologyPanel() {
   const [draftName, setDraftName] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
+  const [sharingId, setSharingId] = useState<string | null>(null)
+  const [shareDetails, setShareDetails] = useState<{ id: string; name: string; token: string } | null>(null)
   const name = draftName ?? savedPipelineName ?? ''
 
   const refreshSavedPipelines = async () => {
@@ -121,12 +125,39 @@ export function TopologyPanel() {
         setSavedPipeline(null, null)
         setDraftName('')
       }
+      if (shareDetails?.id === id) setShareDetails(null)
       setPendingDeleteId(null)
       await refreshSavedPipelines()
       setToast(`Deleted ${pipelineName}.`)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not delete topology.'
       setToast(message)
+    }
+  }
+
+  const sharePipeline = async (id: string, pipelineName: string) => {
+    if (sharingId) return
+    try {
+      setSharingId(id)
+      const saved = await createPipelineShare(id)
+      if (!saved.shareToken) throw new Error('Share link was invalid.')
+      setShareDetails({ id: saved.id, name: saved.name, token: saved.shareToken })
+      await refreshSavedPipelines()
+      setToast(`Share link ready for ${pipelineName}.`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not create a share link.'
+      setToast(message)
+    } finally {
+      setSharingId(null)
+    }
+  }
+
+  const copyShareValue = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setToast(`${label} copied.`)
+    } catch {
+      setToast(`Copy failed. Select the ${label.toLowerCase()} and copy it manually.`)
     }
   }
 
@@ -154,16 +185,64 @@ export function TopologyPanel() {
           </button>
         )}
         {savedPipelineId && savedPipelineName && pendingDeleteId !== savedPipelineId && (
-          <button
-            type="button"
-            onClick={() => setPendingDeleteId(savedPipelineId)}
-            className={`${panelButton} border-[#F27570] text-[#F27570]`}
-          >
-            <Trash2 size={12} />
-            Delete
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => void sharePipeline(savedPipelineId, savedPipelineName)}
+              disabled={sharingId === savedPipelineId}
+              className={panelButton}
+            >
+              <Link2 size={12} />
+              {sharingId === savedPipelineId ? 'Sharing…' : 'Share'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingDeleteId(savedPipelineId)}
+              className={`${panelButton} border-[#F27570] text-[#F27570]`}
+            >
+              <Trash2 size={12} />
+              Delete
+            </button>
+          </>
         )}
       </div>
+      {shareDetails && (
+        <div className="space-y-1.5 rounded-[6px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5">
+          <div className="font-mono text-[10px] text-[var(--theme-text)]">Embed {shareDetails.name}</div>
+          <input
+            readOnly
+            value={embedUrl(shareDetails.token)}
+            aria-label="Share URL"
+            className="w-full rounded-[5px] border border-[var(--theme-border)] bg-[var(--theme-surface)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]"
+          />
+          <textarea
+            readOnly
+            value={embedIframeSnippet(shareDetails.token, shareDetails.name)}
+            aria-label="Embed iframe"
+            rows={3}
+            className="w-full resize-none rounded-[5px] border border-[var(--theme-border)] bg-[var(--theme-surface)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]"
+          />
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => void copyShareValue(embedUrl(shareDetails.token), 'Share URL')}
+              className={panelButton}
+            >
+              <Copy size={12} />
+              Copy URL
+            </button>
+            <button
+              type="button"
+              onClick={() => void copyShareValue(embedIframeSnippet(shareDetails.token, shareDetails.name), 'Embed code')}
+              className={panelButton}
+            >
+              <Copy size={12} />
+              Copy embed
+            </button>
+          </div>
+        </div>
+      )}
+
       {savedPipelineId && savedPipelineName && pendingDeleteId === savedPipelineId && (
         <div className="rounded-[6px] border border-[#F27570] bg-[var(--theme-panel)] px-2 py-1.5">
           <div className="mb-1.5 font-mono text-[10px] text-[var(--theme-text)]">Delete {savedPipelineName}?</div>
@@ -240,6 +319,16 @@ export function TopologyPanel() {
                       >
                         <FolderOpen size={12} className="mr-1.5 inline text-[var(--theme-muted)]" />
                         {pipeline.name}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Share ${pipeline.name}`}
+                        onClick={() => void sharePipeline(pipeline.id, pipeline.name)}
+                        disabled={sharingId === pipeline.id}
+                        className={panelButton}
+                      >
+                        <Link2 size={12} />
+                        Share
                       </button>
                       <button
                         type="button"

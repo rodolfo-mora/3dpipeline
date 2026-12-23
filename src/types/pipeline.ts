@@ -158,6 +158,7 @@ export interface PipelineSnapshot {
   failedNodeIds?: string[]
   failNodeId?: string | null
   randomFailures?: boolean
+  randomInterrupts?: boolean
   failureIntervalMin?: number
   failureIntervalMax?: number
 }

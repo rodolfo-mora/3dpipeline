@@ -4,11 +4,18 @@ import type { PipelineSnapshot } from '../types/pipeline'
 export interface SavedPipelineSummary {
   id: string
   name: string
+  shareToken: string | null
   createdAt: string
   updatedAt: string
 }
 
 export interface SavedPipeline extends SavedPipelineSummary {
+  snapshot: PipelineSnapshot
+}
+
+export interface SharedPipeline {
+  token: string
+  name: string
   snapshot: PipelineSnapshot
 }
 
@@ -35,12 +42,28 @@ function isSummary(value: unknown): value is SavedPipelineSummary {
     typeof value.id === 'string' &&
     typeof value.name === 'string' &&
     typeof value.createdAt === 'string' &&
-    typeof value.updatedAt === 'string'
+    typeof value.updatedAt === 'string' &&
+    ('shareToken' in value
+      ? value.shareToken === null || typeof value.shareToken === 'string'
+      : true)
   )
 }
 
 function isSavedPipeline(value: unknown): value is SavedPipeline {
   return isSummary(value) && 'snapshot' in value && isPipelineSnapshot(value.snapshot)
+}
+
+function isSharedPipeline(value: unknown): value is SharedPipeline {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'token' in value &&
+    'name' in value &&
+    'snapshot' in value &&
+    typeof value.token === 'string' &&
+    typeof value.name === 'string' &&
+    isPipelineSnapshot(value.snapshot)
+  )
 }
 
 export async function listSavedPipelines(): Promise<SavedPipelineSummary[]> {
@@ -54,13 +77,36 @@ export async function listSavedPipelines(): Promise<SavedPipelineSummary[]> {
   ) {
     throw new Error('Saved pipeline list was invalid.')
   }
-  return payload.pipelines
+  return payload.pipelines.map((pipeline) => ({
+    ...pipeline,
+    shareToken: pipeline.shareToken ?? null,
+  }))
 }
 
 export async function getSavedPipeline(id: string): Promise<SavedPipeline> {
   const payload = await readJson(await fetch(`/api/pipelines/${encodeURIComponent(id)}`))
   if (!isSavedPipeline(payload)) {
     throw new Error('Saved pipeline was invalid.')
+  }
+  return { ...payload, shareToken: payload.shareToken ?? null }
+}
+
+export async function createPipelineShare(id: string): Promise<SavedPipeline> {
+  const payload = await readJson(
+    await fetch(`/api/pipelines/${encodeURIComponent(id)}/share`, {
+      method: 'POST',
+    }),
+  )
+  if (!isSavedPipeline(payload) || !payload.shareToken) {
+    throw new Error('Share link was invalid.')
+  }
+  return { ...payload, shareToken: payload.shareToken }
+}
+
+export async function getSharedPipeline(token: string): Promise<SharedPipeline> {
+  const payload = await readJson(await fetch(`/api/shares/${encodeURIComponent(token)}`))
+  if (!isSharedPipeline(payload)) {
+    throw new Error('Shared pipeline was invalid.')
   }
   return payload
 }
@@ -76,7 +122,7 @@ export async function createSavedPipeline(name: string, snapshot: PipelineSnapsh
   if (!isSavedPipeline(payload)) {
     throw new Error('Saved pipeline was invalid.')
   }
-  return payload
+  return { ...payload, shareToken: payload.shareToken ?? null }
 }
 
 export async function updateSavedPipeline(
@@ -94,7 +140,7 @@ export async function updateSavedPipeline(
   if (!isSavedPipeline(payload)) {
     throw new Error('Saved pipeline was invalid.')
   }
-  return payload
+  return { ...payload, shareToken: payload.shareToken ?? null }
 }
 
 export async function deleteSavedPipeline(id: string): Promise<void> {

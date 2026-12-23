@@ -27,7 +27,7 @@ import { derivedFloorHex } from '../lib/threeScene'
 import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfTypeInRegion, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { AnimationControl } from './AnimationControl'
-import { FailureControl } from './FailureControl'
+import { RandomInterruptControl } from './RandomInterruptControl'
 import { ExportPanel } from './ExportPanel'
 import type { PipelineSceneHandle } from './PipelineScene3D'
 import { RegionsControl } from './RegionsControl'
@@ -425,14 +425,6 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               onOpenChange={(open) => setSectionOpen('Animate', open)}
             >
               <AnimationControl />
-            </CollapsibleSection>
-
-            <CollapsibleSection
-              title="Failures"
-              open={sectionOpen('Failures')}
-              onOpenChange={(open) => setSectionOpen('Failures', open)}
-            >
-              <FailureControl />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -908,6 +900,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
           >
             {failActive ? 'Restore node' : 'Fail node'}
           </button>
+          <RandomInterruptControl />
         </section>
         <section>
           <div className="mb-2 flex items-center justify-between">
