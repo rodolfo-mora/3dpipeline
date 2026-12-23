@@ -54,6 +54,11 @@ export function recordFilename(
   return `pipeline-3d${qualitySuffix}-${duration}s.${format}`
 }
 
+export function imageFilename(quality: ExportQuality): string {
+  const qualitySuffix = quality === 'regular' ? '' : `-${quality}`
+  return `pipeline-3d${qualitySuffix}.png`
+}
+
 function gifMaxEdge(quality: ExportQuality): number {
   if (quality === 'highest') return 1600
   if (quality === 'high') return 1280
@@ -130,6 +135,24 @@ function downloadBlob(blob: Blob, filename: string): void {
   anchor.download = filename
   anchor.click()
   URL.revokeObjectURL(url)
+}
+
+export function exportCanvasPng(canvas: HTMLCanvasElement, quality: ExportQuality): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (canvas.width <= 0 || canvas.height <= 0) {
+      reject(new Error('Scene canvas is not ready to export.'))
+      return
+    }
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error('Could not export the canvas image.'))
+        return
+      }
+      const filename = imageFilename(quality)
+      downloadBlob(blob, filename)
+      resolve(filename)
+    }, 'image/png')
+  })
 }
 
 export function recordCanvasVideo(

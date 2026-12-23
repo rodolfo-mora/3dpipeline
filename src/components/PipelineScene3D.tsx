@@ -31,6 +31,7 @@ import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { paintSceneWithLabels } from '../lib/overlayCapture'
 import {
+  exportCanvasPng,
   livePixelRatio,
   recordCanvasGif,
   recordCanvasVideo,
@@ -76,6 +77,7 @@ export interface PipelineSceneHandle {
     signal?: AbortSignal,
     format?: ExportFormat,
   ) => Promise<string>
+  exportImage: (quality: ExportQuality) => Promise<string>
 }
 
 interface PacketRuntime {
@@ -176,6 +178,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       ) => Promise<string>)
     | null
   >(null)
+  const exportImageRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -306,6 +309,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('3D canvas is not ready.'))
       return record(quality, duration, signal, format)
+    },
+    exportImage: (quality) => {
+      const exportImage = exportImageRef.current
+      if (!exportImage) return Promise.reject(new Error('3D canvas is not ready.'))
+      return exportImage(quality)
     },
   }))
 
@@ -910,22 +918,43 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       paintSceneWithLabels(context, canvas, overlay)
     }
 
+    const renderLiveCamera = () => {
+      applyCamera(camera, orbit)
+      updateLabels()
+      renderer.render(scene, camera)
+    }
+
+    const nextFrame = () =>
+      new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve())
+      })
+
     recordSceneRef.current = async (quality, duration, signal, format = 'webm') => {
       const paintRecordFrame = paintRecordFrameRef.current
       if (!paintRecordFrame) throw new Error('3D canvas is not ready.')
       throwIfRecordingAborted(signal)
+      saveCameraView(true)
+      const liveCamera = { theta: orbit.theta, phi: orbit.phi, radius: orbit.radius }
       const previousRatio = renderer.getPixelRatio()
       renderer.setPixelRatio(recordPixelRatio(quality))
       resize()
+      orbit.theta = liveCamera.theta
+      orbit.phi = liveCamera.phi
+      orbit.radius = liveCamera.radius
+      renderLiveCamera()
       try {
-        await new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => resolve())
-        })
+        await nextFrame()
         throwIfRecordingAborted(signal)
-        await new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => resolve())
-        })
+        orbit.theta = liveCamera.theta
+        orbit.phi = liveCamera.phi
+        orbit.radius = liveCamera.radius
+        renderLiveCamera()
+        await nextFrame()
         throwIfRecordingAborted(signal)
+        orbit.theta = liveCamera.theta
+        orbit.phi = liveCamera.phi
+        orbit.radius = liveCamera.radius
+        renderLiveCamera()
 
         const composite = document.createElement('canvas')
         composite.width = canvas.width
@@ -945,6 +974,52 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         recordCanvasRef.current = null
         renderer.setPixelRatio(previousRatio)
         resize()
+        renderLiveCamera()
+      }
+    }
+
+    exportImageRef.current = async (quality) => {
+      const paintRecordFrame = paintRecordFrameRef.current
+      if (!paintRecordFrame) throw new Error('3D canvas is not ready.')
+      saveCameraView(true)
+      const liveCamera = { theta: orbit.theta, phi: orbit.phi, radius: orbit.radius }
+      const previousRatio = renderer.getPixelRatio()
+      renderer.setPixelRatio(recordPixelRatio(quality))
+      resize()
+      orbit.theta = liveCamera.theta
+      orbit.phi = liveCamera.phi
+      orbit.radius = liveCamera.radius
+      renderLiveCamera()
+      try {
+        await nextFrame()
+        orbit.theta = liveCamera.theta
+        orbit.phi = liveCamera.phi
+        orbit.radius = liveCamera.radius
+        renderLiveCamera()
+        await nextFrame()
+        orbit.theta = liveCamera.theta
+        orbit.phi = liveCamera.phi
+        orbit.radius = liveCamera.radius
+        renderLiveCamera()
+
+        const composite = document.createElement('canvas')
+        composite.width = canvas.width
+        composite.height = canvas.height
+        const compositeContext = composite.getContext('2d')
+        if (!compositeContext) {
+          throw new Error('Canvas image export is not supported in this browser.')
+        }
+        recordCanvasRef.current = composite
+        paintRecordFrame()
+        return await exportCanvasPng(composite, quality)
+      } finally {
+        recordCanvasRef.current = null
+        renderer.setPixelRatio(previousRatio)
+        resize()
+        orbit.theta = liveCamera.theta
+        orbit.phi = liveCamera.phi
+        orbit.radius = liveCamera.radius
+        renderLiveCamera()
       }
     }
 
@@ -1363,6 +1438,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       paintRecordFrameRef.current = null
       recordCanvasRef.current = null
       recordSceneRef.current = null
+      exportImageRef.current = null
       resizeObserver.disconnect()
       window.removeEventListener('resize', resize)
       window.removeEventListener('pagehide', onPageHide)

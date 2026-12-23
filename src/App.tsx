@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { ControlBar } from './components/ControlBar'
 import { EditorPanel } from './components/EditorPanel'
@@ -13,6 +14,8 @@ export default function App() {
   const sceneRef = useRef<PipelineSceneHandle | null>(null)
   const viewMode = usePipelineStore((state) => state.viewMode)
   const editMode = usePipelineStore((state) => state.editMode)
+  const toolbarVisible = usePipelineStore((state) => state.toolbarVisible !== false)
+  const toggleToolbar = usePipelineStore((state) => state.toggleToolbar)
   const editorWidth = usePipelineStore((state) => state.editorWidth)
   const setEditorWidth = usePipelineStore((state) => state.setEditorWidth)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
@@ -88,23 +91,35 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-[var(--theme-window)] text-[var(--theme-text)]">
-      <ControlBar />
+    <div className="relative flex h-full flex-col bg-[var(--theme-window)] text-[var(--theme-text)]">
+      {toolbarVisible ? (
+        <ControlBar />
+      ) : (
+        <button
+          type="button"
+          onClick={toggleToolbar}
+          title="Show the top toolbar"
+          className="absolute left-1/2 top-2 z-50 inline-flex -translate-x-1/2 items-center gap-1 rounded-[5px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-panel)_94%,transparent)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)] shadow-lg hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent)]"
+        >
+          <ChevronDown size={12} />
+          Show toolbar
+        </button>
+      )}
       <div className="relative flex min-h-0 flex-1">
-        <main className="relative min-w-0 flex-1 p-2 md:p-3">
+        <main className={`relative min-w-0 flex-1 ${toolbarVisible ? 'p-2 md:p-3' : 'p-1.5'}`}>
           <div
             className="relative h-full overflow-hidden rounded-[10px] border border-[var(--theme-border)]"
             style={{ background: /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(backgroundColor) ? backgroundColor : '#070c0e' }}
           >
             <div className="absolute inset-0">
               {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
-              <div className="pointer-events-none absolute left-3 top-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block">
+              <div className={`pointer-events-none absolute left-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block ${toolbarVisible ? 'top-3' : 'top-10'}`}>
                 {viewMode === '2d'
                   ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · Scroll to zoom'
                   : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · Scroll to zoom'}
               </div>
               {alertActive && (
-                <div className="pointer-events-none absolute right-3 top-3 rounded-full border border-[#F27570]/50 bg-[#F27570]/10 px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-[#F27570]">
+                <div className={`pointer-events-none absolute right-3 rounded-full border border-[#F27570]/50 bg-[#F27570]/10 px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-[#F27570] ${toolbarVisible ? 'top-3' : 'top-10'}`}>
                   Incident active
                 </div>
               )}

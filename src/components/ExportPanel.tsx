@@ -1,4 +1,4 @@
-import { Download, FolderOpen, Image, RotateCcw, Square, Video } from 'lucide-react'
+import { Camera, Download, FolderOpen, Image, RotateCcw, Square, Video } from 'lucide-react'
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
 import { isRecordingAborted } from '../lib/sceneRecord'
 import { parsePipelineJson } from '../lib/validation'
@@ -17,6 +17,7 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const [recording, setRecording] = useState(false)
+  const [exportingImage, setExportingImage] = useState(false)
   const [exportFormat, setExportFormat] = useState<ExportFormat>('webm')
   const exportQuality = usePipelineStore((state) => state.exportQuality)
   const recordDuration = usePipelineStore((state) => state.recordDuration)
@@ -96,6 +97,27 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
     abortRef.current?.abort()
   }
 
+  const exportImage = async () => {
+    if (recording || exportingImage) return
+    const handle = sceneRef.current
+    if (!handle) {
+      setToast('Scene canvas is not ready to export.')
+      return
+    }
+    setExportingImage(true)
+    const qualityLabel = exportQuality === 'regular' ? '' : ` ${exportQuality}`
+    setToast(`Exporting${qualityLabel} PNG…`)
+    try {
+      const filename = await handle.exportImage(exportQuality)
+      setToast(`Downloaded ${filename}`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Image export failed.'
+      setToast(message)
+    } finally {
+      setExportingImage(false)
+    }
+  }
+
   return (
     <div className="space-y-3">
       <button type="button" onClick={() => fileRef.current?.click()} className={panelButton} title="Load a topology from a JSON file">
@@ -111,6 +133,16 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
         <Download size={12} />
         Export JSON
       </button>
+      <button
+        type="button"
+        onClick={() => void exportImage()}
+        disabled={recording || exportingImage}
+        className={panelButton}
+        title="Download a PNG screenshot of the current camera view"
+      >
+        <Camera size={12} />
+        {exportingImage ? 'Exporting PNG…' : 'Export PNG'}
+      </button>
 
       <div>
         <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Format</div>
@@ -125,7 +157,7 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
               key={format}
               type="button"
               title={hint}
-              disabled={recording}
+              disabled={recording || exportingImage}
               onClick={() => setExportFormat(format)}
               className={`rounded-[5px] border px-1 py-1.5 font-mono text-[10px] uppercase ${
                 exportFormat === format
@@ -153,7 +185,7 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
               key={quality}
               type="button"
               title={hint}
-              disabled={recording}
+              disabled={recording || exportingImage}
               onClick={() => setExportQuality(quality)}
               className={`rounded-[5px] border px-1 py-1.5 font-mono text-[10px] capitalize ${
                 exportQuality === quality
@@ -175,7 +207,7 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
               key={duration}
               type="button"
               title={`Record a ${duration}-second ${exportFormat === 'gif' ? 'GIF' : 'WebM'}`}
-              disabled={recording}
+              disabled={recording || exportingImage}
               onClick={() => setRecordDuration(duration)}
               className={`rounded-[5px] border px-1 py-1.5 font-mono text-[10px] ${
                 recordDuration === duration
@@ -192,7 +224,7 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
       <button
         type="button"
         onClick={() => void record()}
-        disabled={recording}
+        disabled={recording || exportingImage}
         className={panelButton}
         title={
           exportFormat === 'gif'

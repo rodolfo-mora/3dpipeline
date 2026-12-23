@@ -19,6 +19,7 @@ import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { drawNodeSilhouette } from '../lib/nodeSilhouettes'
 import {
+  exportCanvasPng,
   livePixelRatio,
   recordCanvasGif,
   recordCanvasVideo,
@@ -163,6 +164,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       ) => Promise<string>)
     | null
   >(null)
+  const exportImageRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -235,6 +237,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       const record = recordSceneRef.current
       if (!record) return Promise.reject(new Error('2D canvas is not ready.'))
       return record(quality, duration, signal, format)
+    },
+    exportImage: (quality) => {
+      const exportImage = exportImageRef.current
+      if (!exportImage) return Promise.reject(new Error('2D canvas is not ready.'))
+      return exportImage(quality)
     },
   }))
 
@@ -797,11 +804,19 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onContextMenu = (event: Event) => event.preventDefault()
 
+    const restoreLiveView = (liveView: View2D) => {
+      view.scale = liveView.scale
+      view.panX = liveView.panX
+      view.panZ = liveView.panZ
+    }
+
     recordSceneRef.current = async (quality, duration, signal, format = 'webm') => {
       throwIfRecordingAborted(signal)
+      const liveView = { scale: view.scale, panX: view.panX, panZ: view.panZ }
       const previousRatio = pixelRatio
       pixelRatio = recordPixelRatio(quality)
       resize()
+      restoreLiveView(liveView)
       draw(performance.now() / 1000)
       try {
         if (format === 'gif') return await recordCanvasGif(canvas, quality, duration, signal)
@@ -809,6 +824,31 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       } finally {
         pixelRatio = previousRatio
         resize()
+        draw(performance.now() / 1000)
+      }
+    }
+
+    exportImageRef.current = async (quality) => {
+      const liveView = { scale: view.scale, panX: view.panX, panZ: view.panZ }
+      const previousRatio = pixelRatio
+      pixelRatio = recordPixelRatio(quality)
+      resize()
+      restoreLiveView(liveView)
+      draw(performance.now() / 1000)
+      try {
+        const capture = document.createElement('canvas')
+        capture.width = canvas.width
+        capture.height = canvas.height
+        const captureContext = capture.getContext('2d')
+        if (!captureContext) {
+          throw new Error('Canvas image export is not supported in this browser.')
+        }
+        captureContext.drawImage(canvas, 0, 0)
+        return await exportCanvasPng(capture, quality)
+      } finally {
+        pixelRatio = previousRatio
+        resize()
+        restoreLiveView(liveView)
         draw(performance.now() / 1000)
       }
     }
@@ -841,6 +881,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     return () => {
       disposed = true
       recordSceneRef.current = null
+      exportImageRef.current = null
       window.cancelAnimationFrame(frameId)
       observer.disconnect()
       unsubscribe()

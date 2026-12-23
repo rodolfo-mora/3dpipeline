@@ -89,6 +89,7 @@ interface PipelineState {
   selectedEdgeId: string | null
   editMode: boolean
   editorWidth: number
+  toolbarVisible: boolean
   trafficMode: TrafficMode
   viewMode: ViewMode
   exportQuality: ExportQuality
@@ -109,6 +110,8 @@ interface PipelineState {
   setEditMode: (open: boolean) => void
   toggleEditMode: () => void
   setEditorWidth: (width: number) => void
+  setToolbarVisible: (visible: boolean) => void
+  toggleToolbar: () => void
   setTrafficMode: (mode: TrafficMode) => void
   toggleTrafficMode: () => void
   setViewMode: (mode: ViewMode) => void
@@ -431,6 +434,7 @@ export const usePipelineStore = create<PipelineState>()(
         selectedEdgeId: null,
         editMode: false,
         editorWidth: DEFAULT_EDITOR_WIDTH,
+        toolbarVisible: true,
         trafficMode: 'normal',
         viewMode: '3d',
         exportQuality: DEFAULT_EXPORT_QUALITY,
@@ -472,6 +476,8 @@ export const usePipelineStore = create<PipelineState>()(
         setEditMode: (open) => set({ editMode: open }),
         toggleEditMode: () => set({ editMode: !get().editMode }),
         setEditorWidth: (width) => set({ editorWidth: clampEditorWidth(width, window.innerWidth) }),
+        setToolbarVisible: (visible) => set({ toolbarVisible: visible }),
+        toggleToolbar: () => set({ toolbarVisible: !get().toolbarVisible }),
         setTrafficMode: (mode) => set({ trafficMode: mode }),
         toggleTrafficMode: () =>
           set({ trafficMode: get().trafficMode === 'normal' ? 'high' : 'normal' }),
@@ -832,6 +838,7 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpin: false,
             snapToGrid: false,
             editMode: false,
+            toolbarVisible: true,
             toast: 'Restored Observability Pipeline preset.',
           })
         },
@@ -973,6 +980,7 @@ export const usePipelineStore = create<PipelineState>()(
         cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
         editMode: state.editMode,
         editorWidth: clampEditorWidth(state.editorWidth),
+        toolbarVisible: state.toolbarVisible,
         trafficMode: state.trafficMode,
         viewMode: state.viewMode,
         exportQuality: state.exportQuality,
@@ -1017,6 +1025,7 @@ export const usePipelineStore = create<PipelineState>()(
         const cameraView = readCameraView(persisted)
         const editMode = readBoolean(persisted, 'editMode') ?? current.editMode
         const editorWidth = readEditorWidth(persisted) ?? current.editorWidth
+        const toolbarVisible = readBoolean(persisted, 'toolbarVisible') ?? current.toolbarVisible
         const trafficMode = readTrafficMode(persisted) ?? current.trafficMode
         const viewMode = readViewMode(persisted) ?? current.viewMode
         const exportQuality =
@@ -1078,6 +1087,7 @@ export const usePipelineStore = create<PipelineState>()(
           cameraView,
           editMode,
           editorWidth,
+          toolbarVisible,
           trafficMode,
           viewMode,
           exportQuality,

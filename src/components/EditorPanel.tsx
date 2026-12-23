@@ -59,19 +59,21 @@ function CollapsibleSection({
   title,
   children,
   className = 'space-y-2',
+  open,
+  onOpenChange,
 }: {
   title: string
   children: ReactNode
   className?: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }) {
-  const [open, setOpen] = useState(true)
-
   return (
     <section className="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => onOpenChange(!open)}
         className="flex w-full items-center justify-between gap-2 text-left"
       >
         <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">{title}</span>
@@ -292,11 +294,22 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
     if (selectedNodeKey) return 'nodes'
     return 'scene'
   })
+  const [collapsedSections, setCollapsedSections] = useState<ReadonlySet<string>>(() => new Set())
   const [seenSelection, setSeenSelection] = useState(selectionToken)
   if (selectionToken !== seenSelection) {
     setSeenSelection(selectionToken)
     if (selectedEdgeId) setTab('vectors')
     else if (selectedNodeKey) setTab('nodes')
+  }
+
+  const sectionOpen = (title: string) => !collapsedSections.has(title)
+  const setSectionOpen = (title: string, open: boolean) => {
+    setCollapsedSections((current) => {
+      const next = new Set(current)
+      if (open) next.delete(title)
+      else next.add(title)
+      return next
+    })
   }
 
   return (
@@ -328,33 +341,57 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 border-b border-[var(--theme-border)] px-3 py-2">
-        {EDITOR_TABS.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            onClick={() => setTab(entry.id)}
-            className={`rounded-md px-1 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] ${
-              tab === entry.id ? 'bg-[var(--theme-surface)] text-[var(--theme-accent)]' : 'text-[var(--theme-muted)] hover:text-[var(--theme-text)]'
-            }`}
-          >
-            {entry.label}
-          </button>
-        ))}
+      <div
+        role="tablist"
+        aria-label="Editor sections"
+        className="grid grid-cols-3 gap-1.5 border-b border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_70%,transparent)] px-3 py-2.5"
+      >
+        {EDITOR_TABS.map((entry) => {
+          const active = tab === entry.id
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(entry.id)}
+              className={`cursor-pointer rounded-t-[7px] rounded-b-[4px] border px-1 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] transition-[color,background-color,border-color,box-shadow] ${
+                active
+                  ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)] text-[var(--theme-accent)] shadow-[inset_0_-2px_0_0_var(--theme-accent)] hover:bg-[color-mix(in_srgb,var(--theme-accent)_14%,var(--theme-panel))]'
+                  : 'border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_88%,var(--theme-panel))] text-[var(--theme-muted)] hover:border-[var(--theme-accent)] hover:bg-[var(--theme-panel)] hover:text-[var(--theme-accent)] hover:shadow-[inset_0_-2px_0_0_color-mix(in_srgb,var(--theme-accent)_55%,transparent)]'
+              }`}
+            >
+              {entry.label}
+            </button>
+          )
+        })}
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
         {tab === 'scene' && (
           <>
-            <CollapsibleSection title="Background walls">
+            <CollapsibleSection
+              title="Background walls"
+              open={sectionOpen('Background walls')}
+              onOpenChange={(open) => setSectionOpen('Background walls', open)}
+            >
               <ColorField value={backgroundColor} onChange={setBackgroundColor} />
             </CollapsibleSection>
 
-            <CollapsibleSection title="Floor">
+            <CollapsibleSection
+              title="Floor"
+              open={sectionOpen('Floor')}
+              onOpenChange={(open) => setSectionOpen('Floor', open)}
+            >
               <ColorField value={floorColor} onChange={setFloorColor} />
             </CollapsibleSection>
 
-            <CollapsibleSection title="Theme" className="space-y-3">
+            <CollapsibleSection
+              title="Theme"
+              className="space-y-3"
+              open={sectionOpen('Theme')}
+              onOpenChange={(open) => setSectionOpen('Theme', open)}
+            >
               <div className="flex flex-wrap gap-1.5">
                 {THEME_PRESETS.map((preset) => {
                   const active =
@@ -400,7 +437,12 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               </div>
             </CollapsibleSection>
 
-            <CollapsibleSection title="Node" className="space-y-3">
+            <CollapsibleSection
+              title="Node"
+              className="space-y-3"
+              open={sectionOpen('Node')}
+              onOpenChange={(open) => setSectionOpen('Node', open)}
+            >
               <div>
                 <FieldLabel>Label color</FieldLabel>
                 <ColorField value={labelColor} onChange={setLabelColor} />

@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, Box, Grid3x3, PanelRight, Pause, Play, Square } from 'lucide-react'
+import { Activity, AlertTriangle, Box, ChevronUp, Grid3x3, PanelRight, Pause, Play, Square } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useEpsCounter } from '../hooks/useEpsCounter'
 import { MAX_SPIN_SPEED, MIN_SPIN_SPEED } from '../lib/constants'
@@ -32,6 +32,7 @@ export function ControlBar() {
   const snapToGrid = usePipelineStore((state) => state.snapToGrid)
   const toggleEditMode = usePipelineStore((state) => state.toggleEditMode)
   const toggleSnapToGrid = usePipelineStore((state) => state.toggleSnapToGrid)
+  const toggleToolbar = usePipelineStore((state) => state.toggleToolbar)
   const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
   const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
@@ -121,6 +122,12 @@ export function ControlBar() {
               >
                 <Grid3x3 size={12} />
                 {snapToGrid === true ? 'Stop snap' : 'Snap grid'}
+              </button>
+            </Tooltip>
+            <Tooltip text="Hide the top toolbar and give the canvas more room" align="start">
+              <button type="button" onClick={toggleToolbar} className={idleButton}>
+                <ChevronUp size={12} />
+                Hide toolbar
               </button>
             </Tooltip>
           </ToolbarGroup>
