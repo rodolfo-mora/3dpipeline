@@ -13,7 +13,7 @@ export function FlyoverBar() {
   const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const playRegionAnimation = usePipelineStore((state) => state.playRegionAnimation)
   const stopRegionAnimation = usePipelineStore((state) => state.stopRegionAnimation)
-  const jumpToRegion = usePipelineStore((state) => state.jumpToRegion)
+  const flyToRegion = usePipelineStore((state) => state.flyToRegion)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
   const toggleNodeSpin = usePipelineStore((state) => state.toggleNodeSpin)
   const canPlay = animationStops.length >= 2
@@ -31,8 +31,8 @@ export function FlyoverBar() {
                 type="button"
                 aria-pressed={selected}
                 aria-label={`Region ${region}`}
-                title={`Jump to region ${region}`}
-                onClick={() => jumpToRegion(region)}
+                title={`Fly to region ${region}`}
+                onClick={() => flyToRegion(region)}
                 className={`h-7 w-7 rounded-[5px] border font-mono text-[10px] ${
                   selected
                     ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'

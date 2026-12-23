@@ -50,8 +50,11 @@ import {
 import {
   DEFAULT_ANIMATION_DURATION,
   MAX_ANIMATION_STOPS,
+  REGION_FLY_DURATION,
   clampAnimationDuration,
   clampAnimationStops,
+  isNearRegion,
+  sampleActiveAnimation,
 } from '../lib/regionAnimation'
 import { createId } from '../lib/ids'
 import {
@@ -114,6 +117,8 @@ interface PipelineState {
   animationPlaying: boolean
   animationStartedAt: number
   animationPlaybackLoop: boolean
+  animationPlaybackStops: number[] | null
+  animationPlaybackDuration: number | null
   animationOrigin: { x: number; z: number }
   liveViewOrigin: { x: number; z: number }
   presetId: string
@@ -181,6 +186,7 @@ interface PipelineState {
   setNodeSpinSpeed: (speed: number) => void
   setCameraView: (view: CameraView) => void
   jumpToRegion: (region: number) => void
+  flyToRegion: (region: number) => void
   setLiveViewOrigin: (origin: { x: number; z: number }) => void
   addAnimationStop: (region: number) => void
   removeAnimationStop: (index: number) => void
@@ -435,6 +441,9 @@ function sceneFromSnapshot(
         : clampAnimationDuration(snapshot.animationDuration),
     animationPlaying: false,
     animationPlaybackLoop: false,
+    animationPlaybackStops: null,
+    animationPlaybackDuration: null,
+    liveViewOrigin: liveOriginFor(cameraView, activeRegion),
     trafficMode: snapshot.trafficMode ?? current.trafficMode,
     viewMode: snapshot.viewMode ?? current.viewMode,
     alertActive: snapshot.alertActive ?? current.alertActive,
@@ -489,6 +498,16 @@ function defaultNode(index: number, region: number): NodeConfig {
     shape: 'box',
     position: clampNodePosition([center.x + Math.cos(angle) * 4, 0.2, center.z + Math.sin(angle) * 4]),
   }
+}
+
+function liveOriginFor(view: CameraView | null, region: number): { x: number; z: number } {
+  const center = regionCenter(region)
+  const targetX = view?.targetX
+  const targetZ = view?.targetZ
+  if (typeof targetX === 'number' && typeof targetZ === 'number' && regionAt(targetX, targetZ) === region) {
+    return { x: targetX, z: targetZ }
+  }
+  return { x: center.x, z: center.z }
 }
 
 function cameraForRegion(view: CameraView | null, region: number, width = 1200): CameraView {
@@ -580,6 +599,8 @@ export const usePipelineStore = create<PipelineState>()(
         animationPlaying: false,
         animationStartedAt: 0,
         animationPlaybackLoop: false,
+        animationPlaybackStops: null,
+        animationPlaybackDuration: null,
         animationOrigin: { x: 0, z: 0 },
         liveViewOrigin: { x: 0, z: 0 },
         presetId: OBSERVABILITY_PRESET.id,
@@ -711,7 +732,51 @@ export const usePipelineStore = create<PipelineState>()(
             cameraSyncId: get().cameraSyncId + 1,
             animationPlaying: false,
             animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
             liveViewOrigin: { x: center.x, z: center.z },
+          })
+        },
+        flyToRegion: (region) => {
+          const target = clampRegion(region)
+          const state = get()
+          if (!state.animationPlaying && state.activeRegion === target) return
+
+          let origin = state.liveViewOrigin
+          if (state.animationPlaying) {
+            const sample = sampleActiveAnimation(
+              state.animationPlaybackStops,
+              state.animationStops,
+              state.animationOrigin,
+              (performance.now() - state.animationStartedAt) / 1000,
+              state.animationPlaybackLoop,
+              state.animationPlaybackDuration ?? state.animationDuration,
+            )
+            origin = { x: sample.x, z: sample.z }
+          } else if (!Number.isFinite(origin.x) || !Number.isFinite(origin.z)) {
+            const center = regionCenter(state.activeRegion)
+            origin = { x: center.x, z: center.z }
+          }
+
+          if (!state.animationPlaying && isNearRegion(origin.x, origin.z, target) && regionAt(origin.x, origin.z) === target) {
+            const center = regionCenter(target)
+            set({
+              activeRegion: target,
+              cameraView: cameraForRegion(state.cameraView, target),
+              cameraSyncId: state.cameraSyncId + 1,
+              liveViewOrigin: { x: center.x, z: center.z },
+            })
+            return
+          }
+
+          set({
+            animationPlaybackStops: [target],
+            animationPlaybackDuration: REGION_FLY_DURATION,
+            animationPlaying: true,
+            animationStartedAt: performance.now(),
+            animationPlaybackLoop: false,
+            animationOrigin: { x: origin.x, z: origin.z },
+            liveViewOrigin: { x: origin.x, z: origin.z },
           })
         },
         setLiveViewOrigin: (origin) => set({ liveViewOrigin: { x: origin.x, z: origin.z } }),
@@ -737,6 +802,8 @@ export const usePipelineStore = create<PipelineState>()(
             animationStops: [],
             animationPlaying: false,
             animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
           }),
         setAnimationLoop: (loop) => set({ animationLoop: loop }),
         setAnimationDuration: (duration) => set({ animationDuration: clampAnimationDuration(duration) }),
@@ -752,6 +819,8 @@ export const usePipelineStore = create<PipelineState>()(
             animationPlaying: true,
             animationStartedAt: performance.now(),
             animationPlaybackLoop: options?.loop ?? get().animationLoop,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
             animationOrigin: { x: origin.x, z: origin.z },
           })
         },
@@ -762,6 +831,8 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             animationPlaying: false,
             animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
             cameraView: cameraForRegion(get().cameraView, region),
             cameraSyncId: get().cameraSyncId + 1,
             liveViewOrigin: { x: center.x, z: center.z },
@@ -773,13 +844,15 @@ export const usePipelineStore = create<PipelineState>()(
             set({ animationStartedAt: performance.now() })
             return
           }
-          const stops = get().animationStops
+          const stops = get().animationPlaybackStops ?? get().animationStops
           const region = clampRegion(stops[stops.length - 1] ?? get().activeRegion)
           const center = regionCenter(region)
           set({
             activeRegion: region,
             animationPlaying: false,
             animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
             cameraView: cameraForRegion(get().cameraView, region),
             cameraSyncId: get().cameraSyncId + 1,
             liveViewOrigin: { x: center.x, z: center.z },
@@ -1231,6 +1304,8 @@ export const usePipelineStore = create<PipelineState>()(
             animationDuration: DEFAULT_ANIMATION_DURATION,
             animationPlaying: false,
             animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
             liveViewOrigin: { x: 0, z: 0 },
             presetId: OBSERVABILITY_PRESET.id,
             savedPipelineId: null,
@@ -1611,10 +1686,9 @@ export const usePipelineStore = create<PipelineState>()(
           animationDuration,
           animationPlaying: false,
           animationPlaybackLoop: false,
-          liveViewOrigin: {
-            x: cameraView?.targetX ?? regionCenter(activeRegion).x,
-            z: cameraView?.targetZ ?? regionCenter(activeRegion).z,
-          },
+          animationPlaybackStops: null,
+          animationPlaybackDuration: null,
+          liveViewOrigin: liveOriginFor(cameraView, activeRegion),
           editMode,
           editorWidth,
           toolbarVisible,

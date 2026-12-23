@@ -7,6 +7,7 @@ export const ANIMATION_ARRIVAL_EPS = 1.2
 export const MIN_ANIMATION_DURATION = 2
 export const MAX_ANIMATION_DURATION = 60
 export const DEFAULT_ANIMATION_DURATION = 8
+export const REGION_FLY_DURATION = 2.4
 
 export interface AnimationPoint {
   x: number
@@ -149,4 +150,40 @@ export function sampleRegionAnimation(
 
   const last = points[points.length - 1]
   return { ...holdSample(last), done: !loop }
+}
+
+export function sampleRegionFly(
+  origin: { x: number; z: number },
+  targetRegion: number,
+  elapsedSeconds: number,
+  durationSeconds = REGION_FLY_DURATION,
+): AnimationSample {
+  const region = clampRegion(targetRegion)
+  const destination = regionCenter(region)
+  const duration = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : REGION_FLY_DURATION
+  if (elapsedSeconds >= duration) {
+    return { x: destination.x, z: destination.z, travel: 0, region, done: true }
+  }
+  const t = easeInOut(Math.max(0, elapsedSeconds) / duration)
+  return {
+    x: lerp(origin.x, destination.x, t),
+    z: lerp(origin.z, destination.z, t),
+    travel: Math.sin(t * Math.PI),
+    region: t < 0.5 ? regionAt(origin.x, origin.z) : region,
+    done: false,
+  }
+}
+
+export function sampleActiveAnimation(
+  playbackStops: number[] | null,
+  stops: number[],
+  origin: { x: number; z: number },
+  elapsedSeconds: number,
+  loop = false,
+  durationSeconds?: number,
+): AnimationSample {
+  if (playbackStops && playbackStops.length > 0) {
+    return sampleRegionFly(origin, playbackStops[playbackStops.length - 1], elapsedSeconds, durationSeconds)
+  }
+  return sampleRegionAnimation(stops, origin, elapsedSeconds, loop, durationSeconds)
 }

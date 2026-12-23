@@ -32,7 +32,7 @@ import {
   clampRegion,
   regionCenter,
 } from '../lib/constants'
-import { sampleRegionAnimation } from '../lib/regionAnimation'
+import { sampleActiveAnimation } from '../lib/regionAnimation'
 import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
 import {
@@ -921,12 +921,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           animationPlayback.active = true
           animationPlayback.baseRadius = orbit.radius
         }
-        const sample = sampleRegionAnimation(
+        const sample = sampleActiveAnimation(
+          animationState.animationPlaybackStops,
           animationState.animationStops,
           animationState.animationOrigin,
           (performance.now() - animationState.animationStartedAt) / 1000,
           animationState.animationPlaybackLoop,
-          animationState.animationDuration,
+          animationState.animationPlaybackDuration ?? animationState.animationDuration,
         )
         orbit.targetX = sample.x
         orbit.targetZ = sample.z
@@ -936,6 +937,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           MAX_CAMERA_RADIUS,
         )
         applyOrbit()
+        animationState.setLiveViewOrigin({ x: sample.x, z: sample.z })
         animationState.setAnimationRegion(sample.region)
         if (sample.done) animationState.finishRegionAnimation()
       } else {

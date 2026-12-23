@@ -21,7 +21,7 @@ import {
   regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
-import { sampleRegionAnimation } from '../lib/regionAnimation'
+import { sampleActiveAnimation } from '../lib/regionAnimation'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
 import {
@@ -675,12 +675,13 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
           animationPlayback.active = true
           animationPlayback.baseScale = view.scale
         }
-        const sample = sampleRegionAnimation(
+        const sample = sampleActiveAnimation(
+          animationState.animationPlaybackStops,
           animationState.animationStops,
           animationState.animationOrigin,
           (performance.now() - animationState.animationStartedAt) / 1000,
           animationState.animationPlaybackLoop,
-          animationState.animationDuration,
+          animationState.animationPlaybackDuration ?? animationState.animationDuration,
         )
         view.panX = sample.x
         view.panZ = sample.z
@@ -689,6 +690,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
           MAX_SCALE,
           Math.max(MIN_SCALE, animationPlayback.baseScale + (framed * 0.62 - animationPlayback.baseScale) * sample.travel),
         )
+        animationState.setLiveViewOrigin({ x: sample.x, z: sample.z })
         animationState.setAnimationRegion(sample.region)
         if (sample.done) animationState.finishRegionAnimation()
       } else {

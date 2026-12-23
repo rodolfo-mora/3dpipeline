@@ -3,7 +3,7 @@ import { usePipelineStore } from '../store/usePipelineStore'
 
 export function RegionsControl() {
   const activeRegion = clampRegion(usePipelineStore((state) => state.activeRegion))
-  const jumpToRegion = usePipelineStore((state) => state.jumpToRegion)
+  const flyToRegion = usePipelineStore((state) => state.flyToRegion)
 
   return (
     <div className="space-y-2">
@@ -17,8 +17,8 @@ export function RegionsControl() {
               type="button"
               aria-pressed={selected}
               aria-label={`Region ${region}`}
-              title={`Jump to region ${region}`}
-              onClick={() => jumpToRegion(region)}
+              title={`Fly to region ${region}`}
+              onClick={() => flyToRegion(region)}
               className={`h-8 rounded-[5px] border font-mono text-[11px] ${
                 selected
                   ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
