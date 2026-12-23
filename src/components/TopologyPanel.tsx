@@ -1,25 +1,20 @@
 import { FolderOpen, Save, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PRESETS } from '../data/presets'
 import {
   createSavedPipeline,
   deleteSavedPipeline,
   getSavedPipeline,
+  listSavedPipelines,
   updateSavedPipeline,
   type SavedPipelineSummary,
 } from '../lib/pipelineApi'
 import { usePipelineStore } from '../store/usePipelineStore'
 
-interface TopologyPanelProps {
-  savedPipelines: SavedPipelineSummary[]
-  onRefresh: () => Promise<void>
-  onClose: () => void
-}
-
 const panelButton =
   'inline-flex items-center justify-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] bg-transparent px-2 py-1 font-mono text-[10px] text-[var(--theme-text)] disabled:opacity-60'
 
-export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPanelProps) {
+export function TopologyPanel() {
   const presetId = usePipelineStore((state) => state.presetId)
   const savedPipelineId = usePipelineStore((state) => state.savedPipelineId)
   const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
@@ -28,10 +23,42 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
   const setSavedPipeline = usePipelineStore((state) => state.setSavedPipeline)
   const exportSnapshot = usePipelineStore((state) => state.exportSnapshot)
   const setToast = usePipelineStore((state) => state.setToast)
+  const [savedPipelines, setSavedPipelines] = useState<SavedPipelineSummary[]>([])
+  const [loadingSaved, setLoadingSaved] = useState(true)
   const [draftName, setDraftName] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
   const name = draftName ?? savedPipelineName ?? ''
+
+  const refreshSavedPipelines = async () => {
+    try {
+      setSavedPipelines(await listSavedPipelines())
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load saved topologies.'
+      setToast(message)
+    } finally {
+      setLoadingSaved(false)
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    void listSavedPipelines()
+      .then((pipelines) => {
+        if (!cancelled) setSavedPipelines(pipelines)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        const message = error instanceof Error ? error.message : 'Could not load saved topologies.'
+        setToast(message)
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSaved(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [setToast])
 
   const requireName = () => {
     const trimmed = name.trim()
@@ -57,14 +84,14 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
         const saved = await updateSavedPipeline(savedPipelineId, trimmed, snapshot)
         setSavedPipeline(saved.id, saved.name)
         setDraftName(null)
-        await onRefresh()
+        await refreshSavedPipelines()
         setToast(`Saved ${saved.name}.`)
         return
       }
       const saved = await createSavedPipeline(trimmed, snapshot)
       setSavedPipeline(saved.id, saved.name)
       setDraftName(null)
-      await onRefresh()
+      await refreshSavedPipelines()
       setToast(`Saved ${saved.name}.`)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save topology.'
@@ -95,7 +122,7 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
         setDraftName('')
       }
       setPendingDeleteId(null)
-      await onRefresh()
+      await refreshSavedPipelines()
       setToast(`Deleted ${pipelineName}.`)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not delete topology.'
@@ -104,18 +131,7 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
   }
 
   return (
-    <div
-      role="dialog"
-      aria-label="Saved topologies"
-      className="absolute right-0 top-[calc(100%+6px)] z-50 w-[min(92vw,340px)] rounded-[8px] border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3 shadow-2xl"
-    >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Topologies</div>
-        <button type="button" onClick={onClose} className={panelButton}>
-          Close
-        </button>
-      </div>
-
+    <div role="region" aria-label="Saved topologies" className="space-y-3">
       <label className="mb-1 block font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]" htmlFor="topology-name">
         Name
       </label>
@@ -125,9 +141,9 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
         onChange={(event) => setDraftName(event.target.value)}
         placeholder="Type a topology name"
         maxLength={80}
-        className="mb-2 w-full rounded-[5px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)] outline-none placeholder:text-[var(--theme-muted)] focus:border-[var(--theme-accent)]"
+        className="w-full rounded-[5px] border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)] outline-none placeholder:text-[var(--theme-muted)] focus:border-[var(--theme-accent)]"
       />
-      <div className="mb-3 flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
         <button type="button" onClick={() => void saveCurrent(false)} disabled={saving} className={panelButton}>
           <Save size={12} />
           {saving ? 'Saving…' : 'Save'}
@@ -149,7 +165,7 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
         )}
       </div>
       {savedPipelineId && savedPipelineName && pendingDeleteId === savedPipelineId && (
-        <div className="mb-3 rounded-[6px] border border-[#F27570] bg-[var(--theme-panel)] px-2 py-1.5">
+        <div className="rounded-[6px] border border-[#F27570] bg-[var(--theme-panel)] px-2 py-1.5">
           <div className="mb-1.5 font-mono text-[10px] text-[var(--theme-text)]">Delete {savedPipelineName}?</div>
           <div className="flex gap-1.5">
             <button
@@ -166,79 +182,82 @@ export function TopologyPanel({ savedPipelines, onRefresh, onClose }: TopologyPa
         </div>
       )}
 
-      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Start from</div>
-      <div className="mb-3 flex flex-wrap gap-1.5">
-        {PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            onClick={() => {
-              loadPreset(preset.id)
-              onClose()
-            }}
-            className={`${panelButton} ${presetId === preset.id ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
-          >
-            {preset.name}
-          </button>
-        ))}
+      <div>
+        <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Start from</div>
+        <div className="flex flex-wrap gap-1.5">
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => loadPreset(preset.id)}
+              className={`${panelButton} ${presetId === preset.id ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Saved</div>
-      {savedPipelines.length === 0 ? (
-        <p className="font-mono text-[10px] text-[var(--theme-muted)]">No saved topologies yet.</p>
-      ) : (
-        <ul className="max-h-56 space-y-1.5 overflow-auto">
-          {savedPipelines.map((pipeline) => {
-            const active = pipeline.id === savedPipelineId
-            const confirming = pendingDeleteId === pipeline.id && pipeline.id !== savedPipelineId
-            return (
-              <li
-                key={pipeline.id}
-                className={`rounded-[6px] border px-2 py-1.5 ${active ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)]' : 'border-[var(--theme-border)]'}`}
-              >
-                {confirming ? (
-                  <div className="space-y-1.5">
-                    <div className="font-mono text-[10px] text-[var(--theme-text)]">Delete {pipeline.name}?</div>
-                    <div className="flex gap-1.5">
+      <div>
+        <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Saved</div>
+        {loadingSaved ? (
+          <p className="font-mono text-[10px] text-[var(--theme-muted)]">Loading saved topologies…</p>
+        ) : savedPipelines.length === 0 ? (
+          <p className="font-mono text-[10px] text-[var(--theme-muted)]">No saved topologies yet.</p>
+        ) : (
+          <ul className="max-h-56 space-y-1.5 overflow-auto">
+            {savedPipelines.map((pipeline) => {
+              const active = pipeline.id === savedPipelineId
+              const confirming = pendingDeleteId === pipeline.id && pipeline.id !== savedPipelineId
+              return (
+                <li
+                  key={pipeline.id}
+                  className={`rounded-[6px] border px-2 py-1.5 ${active ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)]' : 'border-[var(--theme-border)]'}`}
+                >
+                  {confirming ? (
+                    <div className="space-y-1.5">
+                      <div className="font-mono text-[10px] text-[var(--theme-text)]">Delete {pipeline.name}?</div>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void removePipeline(pipeline.id, pipeline.name)}
+                          className={`${panelButton} border-[#F27570] text-[#F27570]`}
+                        >
+                          Delete
+                        </button>
+                        <button type="button" onClick={() => setPendingDeleteId(null)} className={panelButton}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void removePipeline(pipeline.id, pipeline.name)}
+                        onClick={() => void loadPipeline(pipeline.id)}
+                        className="min-w-0 flex-1 truncate text-left font-mono text-[10px] text-[var(--theme-text)]"
+                        aria-label={`Load ${pipeline.name}`}
+                      >
+                        <FolderOpen size={12} className="mr-1.5 inline text-[var(--theme-muted)]" />
+                        {pipeline.name}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${pipeline.name}`}
+                        onClick={() => setPendingDeleteId(pipeline.id)}
                         className={`${panelButton} border-[#F27570] text-[#F27570]`}
                       >
+                        <Trash2 size={12} />
                         Delete
                       </button>
-                      <button type="button" onClick={() => setPendingDeleteId(null)} className={panelButton}>
-                        Cancel
-                      </button>
                     </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void loadPipeline(pipeline.id)}
-                      className="min-w-0 flex-1 truncate text-left font-mono text-[10px] text-[var(--theme-text)]"
-                      aria-label={`Load ${pipeline.name}`}
-                    >
-                      <FolderOpen size={12} className="mr-1.5 inline text-[var(--theme-muted)]" />
-                      {pipeline.name}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${pipeline.name}`}
-                      onClick={() => setPendingDeleteId(pipeline.id)}
-                      className={`${panelButton} border-[#F27570] text-[#F27570]`}
-                    >
-                      <Trash2 size={12} />
-                      Delete
-                    </button>
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
     </div>
   )
 }

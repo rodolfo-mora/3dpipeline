@@ -1,5 +1,5 @@
-import { ChevronDown, Plus, Trash2, Undo2, X } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { AlertTriangle, ChevronDown, Plus, Trash2, Undo2, X } from 'lucide-react'
+import { useMemo, useState, type ReactNode, type RefObject } from 'react'
 import {
   MAX_LABEL_DISTANCE,
   MAX_LABEL_FONT_SIZE,
@@ -19,7 +19,10 @@ import { THEME_PRESETS } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
 import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfType, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
+import { ExportPanel } from './ExportPanel'
+import type { PipelineSceneHandle } from './PipelineScene3D'
 import { SnapHeightControl } from './SnapHeightControl'
+import { TopologyPanel } from './TopologyPanel'
 import {
   COLOR_PALETTE,
   COLOR_SWATCHES,
@@ -42,6 +45,9 @@ const EDITOR_TABS = [
   { id: 'nodes', label: 'Nodes' },
   { id: 'vectors', label: 'Vectors' },
   { id: 'labels', label: 'Labels' },
+  { id: 'traffic', label: 'Traffic' },
+  { id: 'save', label: 'Save' },
+  { id: 'export', label: 'Export' },
 ] as const
 
 type EditorTab = (typeof EDITOR_TABS)[number]['id']
@@ -215,7 +221,7 @@ function Vec3Editor({
   )
 }
 
-export function EditorPanel() {
+export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHandle | null> }) {
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
@@ -258,6 +264,15 @@ export function EditorPanel() {
   const setThemePanel = usePipelineStore((state) => state.setThemePanel)
   const setThemeAccent = usePipelineStore((state) => state.setThemeAccent)
   const undo = usePipelineStore((state) => state.undo)
+  const trafficMode = usePipelineStore((state) => state.trafficMode)
+  const alertActive = usePipelineStore((state) => state.alertActive)
+  const alertSourceId = usePipelineStore((state) => state.alertSourceId)
+  const alertTargetId = usePipelineStore((state) => state.alertTargetId)
+  const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
+  const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
+  const toggleAlert = usePipelineStore((state) => state.toggleAlert)
+  const setAlertSourceId = usePipelineStore((state) => state.setAlertSourceId)
+  const setAlertTargetId = usePipelineStore((state) => state.setAlertTargetId)
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null
@@ -298,7 +313,9 @@ export function EditorPanel() {
       <div className="flex items-center justify-between border-b border-[var(--theme-border)] px-4 py-3">
         <div>
           <div className="text-xs font-semibold text-[var(--theme-text)]">Editor</div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Live topology</div>
+          <div className="truncate font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">
+            {savedPipelineName ?? 'Live topology'}
+          </div>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -709,6 +726,97 @@ export function EditorPanel() {
           <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a node to edit its name, color, and shape.</p>
         )}
           </>
+        )}
+
+        {tab === 'traffic' && (
+          <>
+            <CollapsibleSection title="Load">
+              <button
+                type="button"
+                onClick={toggleTrafficMode}
+                title={
+                  trafficMode === 'high'
+                    ? 'Return packet volume and speed to normal traffic'
+                    : 'Increase packets, speed, and the EPS counter'
+                }
+                className={`inline-flex w-full items-center justify-center rounded-[5px] border px-2 py-1.5 font-mono text-[10px] ${
+                  trafficMode === 'high'
+                    ? 'border-[#E9BC67] text-[#E9BC67]'
+                    : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                }`}
+              >
+                {trafficMode === 'high' ? 'High Load Spike' : 'Normal Traffic'}
+              </button>
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Alert" className="space-y-2">
+              <button
+                type="button"
+                onClick={toggleAlert}
+                title={
+                  alertActive
+                    ? 'Clear the active incident'
+                    : 'Send an alert from the chosen source to the destination'
+                }
+                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border px-2 py-1.5 font-mono text-[10px] ${
+                  alertActive
+                    ? 'border-[#F27570] text-[#F27570]'
+                    : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                }`}
+              >
+                <AlertTriangle size={12} />
+                {alertActive ? 'Resolve Alert' : 'Trigger Alert'}
+              </button>
+              <div>
+                <FieldLabel>From</FieldLabel>
+                <select
+                  value={alertSourceId ?? ''}
+                  onChange={(event) => setAlertSourceId(event.target.value || null)}
+                  title="Choose the node where the alert starts"
+                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none"
+                  aria-label="Alert source"
+                >
+                  <option value="">Source</option>
+                  {nodes.map((node) => (
+                    <option key={node.id} value={node.id}>
+                      {node.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <FieldLabel>To</FieldLabel>
+                <select
+                  value={alertTargetId ?? ''}
+                  onChange={(event) => setAlertTargetId(event.target.value || null)}
+                  title="Choose the node where the alert ends"
+                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none"
+                  aria-label="Alert destination"
+                >
+                  <option value="">Destination</option>
+                  {nodes.map((node) => (
+                    <option key={node.id} value={node.id}>
+                      {node.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </CollapsibleSection>
+          </>
+        )}
+
+        {tab === 'save' && (
+          <section className="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+            <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Save / Load</div>
+            <TopologyPanel />
+          </section>
+        )}
+
+        {tab === 'export' && (
+          <section className="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+            <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Export</div>
+            <ExportPanel sceneRef={sceneRef} />
+          </section>
         )}
 
         {tab === 'vectors' && (

@@ -89,7 +89,7 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col bg-[var(--theme-window)] text-[var(--theme-text)]">
-      <ControlBar sceneRef={sceneRef} />
+      <ControlBar />
       <div className="relative flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1 p-2 md:p-3">
           <div
@@ -148,7 +148,7 @@ export default function App() {
               onPointerDown={startEditorResize}
               className="absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize border-0 bg-transparent p-0 hover:bg-[var(--theme-accent)]/30"
             />
-            <EditorPanel />
+            <EditorPanel sceneRef={sceneRef} />
           </div>
         )}
       </div>
