@@ -34,7 +34,15 @@ import {
 } from '../lib/constants'
 import { sampleRegionAnimation } from '../lib/regionAnimation'
 import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
-import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
+import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
+import {
+  FAILED_NODE_COLOR,
+  FAILED_NODE_OPACITY,
+  STANDBY_NODE_OPACITY,
+  nodeIsFailed,
+  nodeIsStandbyFailover,
+} from '../lib/nodeFailover'
+import { edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { paintSceneWithLabels } from '../lib/overlayCapture'
 import {
   exportCanvasPng,
@@ -234,6 +242,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const exportImageRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
+  const interruptedEdgeIds = usePipelineStore((state) => state.interruptedEdgeIds)
+  const failedNodeIds = usePipelineStore((state) => state.failedNodeIds)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
   const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
   const selectedSignal = usePipelineStore((state) => state.selectedSignal)
@@ -275,6 +285,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const alertActiveRef = useRef(alertActive)
   const alertSourceRef = useRef(alertSourceId)
   const alertTargetRef = useRef(alertTargetId)
+  const failedNodeIdsRef = useRef(failedNodeIds)
   const autoRotateRef = useRef(autoRotate)
   const nodeSpinRef = useRef(nodeSpin)
   const spinSpeedRef = useRef(spinSpeed)
@@ -314,6 +325,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     alertActiveRef.current = alertActive
     alertSourceRef.current = alertSourceId
     alertTargetRef.current = alertTargetId
+    failedNodeIdsRef.current = failedNodeIds
     autoRotateRef.current = autoRotate
     nodeSpinRef.current = nodeSpin
     spinSpeedRef.current = spinSpeed
@@ -340,6 +352,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     alertActive,
     alertSourceId,
     alertTargetId,
+    failedNodeIds,
     autoRotate,
     nodeSpin,
     spinSpeed,
@@ -718,6 +731,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         const curve = new THREE.QuadraticBezierCurve3(start, mid, end)
         const lineWidth = edgeLineWidth(edge)
         const edgeColor = hexColor(edge.color)
+        const interrupted = alertState.interruptedEdgeIds
+        const failed = alertState.failedNodeIds
+        const sceneNodes = nodesRef.current
+        const baseOpacity = edgeFlowOpacity(edge, interrupted, edgesRef.current, 0.78, sceneNodes, failed)
         const material = new THREE.MeshStandardMaterial({
           color: edgeColor,
           emissive: edgeColor.clone(),
@@ -725,10 +742,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           roughness: 0.36,
           metalness: 0.1,
           transparent: true,
-          opacity: 0.78,
+          opacity: baseOpacity,
         })
         const mesh =
-          edgeLineStyle(edge) === 'dotted'
+          edgeUsesBrokenDash(edge, interrupted, edgesRef.current, sceneNodes, failed)
             ? createDottedLink(curve, lineWidth, material)
             : new THREE.Mesh(new THREE.TubeGeometry(curve, 96, lineWidth, 12, false), material)
         mesh.userData.edgeId = edge.id
@@ -739,7 +756,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           source: edge.source,
           target: edge.target,
           signalTag: edge.signalTag,
-          baseOpacity: 0.78,
+          baseOpacity,
         })
 
         const packetSize = edgePacketSize(edge)
@@ -769,8 +786,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           })
         }
 
-        const copies = trafficModeRef.current === 'high' ? HIGH_LOAD_PACKET_COPIES : 1
-        spawnPackets(edge, addPacket, copies)
+        if (edgeCarriesPackets(edge, interrupted, edgesRef.current, sceneNodes, failed)) {
+          const copies = trafficModeRef.current === 'high' ? HIGH_LOAD_PACKET_COPIES : 1
+          spawnPackets(edge, addPacket, copies)
+        }
       }
 
       if (previousPacketTs.length === packetRuntimes.length) {
@@ -935,17 +954,31 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         runtime.contactShadow.position.y = GRID_Y - runtime.group.position.y + 0.014
         const matchesSignal = !signal || nodeMatchesSignal(runtime.id, signal)
         const selectedRelated = !selected || connectedToSelection(runtime.id)
-        const dimmed = !matchesSignal || !selectedRelated
+        const sceneNode = nodesRef.current.find((entry) => entry.id === runtime.id)
+        const failed = nodeIsFailed(runtime.id, failedNodeIdsRef.current)
+        const standby =
+          sceneNode !== undefined &&
+          nodeIsStandbyFailover(
+            sceneNode,
+            nodesRef.current,
+            edgesRef.current,
+            failedNodeIdsRef.current,
+            usePipelineStore.getState().interruptedEdgeIds,
+          )
+        const dimmed = !matchesSignal || !selectedRelated || failed || standby
+        const bodyOpacity = failed ? FAILED_NODE_OPACITY : standby ? STANDBY_NODE_OPACITY : dimmed ? 0.28 : 1
         const bodyMaterial = runtime.body.material
         const wireMaterial = runtime.wire.material
         if (bodyMaterial instanceof THREE.MeshStandardMaterial) {
-          bodyMaterial.emissiveIntensity = dimmed
-            ? 0.08
-            : selectedIds.includes(runtime.id)
-              ? 0.22
-              : runtime.baseEmissive
+          bodyMaterial.emissiveIntensity = failed
+            ? 0.04
+            : dimmed
+              ? 0.08
+              : selectedIds.includes(runtime.id)
+                ? 0.22
+                : runtime.baseEmissive
           bodyMaterial.transparent = dimmed
-          bodyMaterial.opacity = dimmed ? 0.28 : 1
+          bodyMaterial.opacity = bodyOpacity
           runtime.body.castShadow = !dimmed
           setNodeShaderTime(bodyMaterial, elapsed)
         }
@@ -970,12 +1003,18 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             const node = nodesRef.current.find((entry) => entry.id === runtime.id)
             const showAlert =
               alerting && node !== undefined && nodeShowsAlert(node, alertSourceRef.current, alertTargetRef.current)
-            if (showAlert) {
+            if (failed) {
+              runtime.alertRing.scale.setScalar(1)
+              material.color.set(FAILED_NODE_COLOR)
+              material.opacity = 0.72
+            } else if (showAlert) {
               const pulse = 1 + Math.sin(elapsed * 5.2 * load) * 0.16
               runtime.alertRing.scale.setScalar(pulse)
+              material.color.set(0xf27570)
               material.opacity = 0.45 + Math.sin(elapsed * 5.2 * load) * 0.4
             } else {
               runtime.alertRing.scale.setScalar(1)
+              material.color.set(0xf27570)
               material.opacity = 0
             }
           }
@@ -1618,7 +1657,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
   useEffect(() => {
     rebuildEdgesRef.current?.()
-  }, [trafficMode, alertActive, alertSourceId, alertTargetId])
+  }, [trafficMode, alertActive, alertSourceId, alertTargetId, interruptedEdgeIds, failedNodeIds])
 
   useEffect(() => {
     applyNodeSizeRef.current?.()
@@ -1661,7 +1700,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
                 (edge) =>
                   ((selectedNodeIds ?? []).includes(edge.source) && edge.target === node.id) ||
                   ((selectedNodeIds ?? []).includes(edge.target) && edge.source === node.id),
-              ))
+              )) ||
+            nodeIsFailed(node.id, failedNodeIds) ||
+            nodeIsStandbyFailover(node, nodes, edges, failedNodeIds, interruptedEdgeIds)
           return (
             <div
               key={node.id}
@@ -1728,6 +1769,8 @@ function nodeVisualSignature(nodes: NodeConfig[]): string {
         node.position[0],
         node.position[1],
         node.position[2],
+        node.kind ?? 'primary',
+        node.failoverFor ?? '',
       ].join(':'),
     )
     .join('|')

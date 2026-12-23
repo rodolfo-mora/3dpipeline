@@ -51,6 +51,14 @@ export const FLOW_DIRECTIONS = ['forward', 'backward', 'bidirectional'] as const
 
 export type FlowDirection = (typeof FLOW_DIRECTIONS)[number]
 
+export const EDGE_KINDS = ['flow', 'failover'] as const
+
+export type EdgeKind = (typeof EDGE_KINDS)[number]
+
+export const NODE_KINDS = ['primary', 'failover'] as const
+
+export type NodeKind = (typeof NODE_KINDS)[number]
+
 export const LINE_STYLES = ['solid', 'dotted'] as const
 
 export type LineStyle = (typeof LINE_STYLES)[number]
@@ -85,6 +93,8 @@ export interface NodeConfig {
   position: Vec3
   hasPulseRing?: boolean
   hasAlertRing?: boolean
+  kind?: NodeKind
+  failoverFor?: string
 }
 
 export interface EdgeConfig {
@@ -101,6 +111,8 @@ export interface EdgeConfig {
   lineStyle?: LineStyle
   packetSize?: number
   packetShape?: PacketShape
+  kind?: EdgeKind
+  failoverFor?: string
 }
 
 export interface GroupLabel {
@@ -141,6 +153,13 @@ export interface PipelineSnapshot {
   nodeSpin?: boolean
   snapToGrid?: boolean
   selectedSignal?: string | null
+  interruptedEdgeIds?: string[]
+  interruptEdgeId?: string | null
+  failedNodeIds?: string[]
+  failNodeId?: string | null
+  randomFailures?: boolean
+  failureIntervalMin?: number
+  failureIntervalMax?: number
 }
 
 export interface PipelinePreset {

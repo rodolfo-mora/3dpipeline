@@ -3,6 +3,20 @@ import { persist } from 'zustand/middleware'
 import { clonePreset, getPresetById, OBSERVABILITY_PRESET } from '../data/presets'
 import { defaultAlertEndpoints, resolveAlertEndpoints } from '../lib/alerts'
 import {
+  pruneInterruptedEdgeIds,
+  resolveInterruptEdgeId,
+} from '../lib/failover'
+import {
+  DEFAULT_FAILURE_INTERVAL_MAX,
+  DEFAULT_FAILURE_INTERVAL_MIN,
+  defaultFailNodeId,
+  normalizeFailureIntervalRange,
+  normalizeNodes,
+  pickRandomFailureTarget,
+  pruneFailedNodeIds,
+  resolveFailNodeId,
+} from '../lib/nodeFailover'
+import {
   DEFAULT_BACKGROUND_COLOR,
   DEFAULT_FLOOR_COLOR,
   DEFAULT_EDITOR_WIDTH,
@@ -49,7 +63,7 @@ import {
 import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
 import { DEFAULT_THEME } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
-import { normalizeEdge, normalizeEdges } from '../lib/links'
+import { normalizeEdges } from '../lib/links'
 import {
   isCameraView,
   isExportQuality,
@@ -121,6 +135,13 @@ interface PipelineState {
   nodeSpin: boolean
   snapToGrid: boolean
   selectedSignal: string | null
+  interruptedEdgeIds: string[]
+  interruptEdgeId: string | null
+  failedNodeIds: string[]
+  failNodeId: string | null
+  randomFailures: boolean
+  failureIntervalMin: number
+  failureIntervalMax: number
   history: PipelineSnapshot[]
   toast: string | null
   selectNode: (id: string | null) => void
@@ -170,6 +191,16 @@ interface PipelineState {
   finishRegionAnimation: () => void
   setAnimationRegion: (region: number) => void
   setSelectedSignal: (signal: string | null) => void
+  setInterruptEdgeId: (id: string | null) => void
+  toggleInterruptFlow: () => void
+  setEdgeInterrupted: (id: string, interrupted: boolean) => void
+  setFailNodeId: (id: string | null) => void
+  toggleFailNode: () => void
+  setNodeFailed: (id: string, failed: boolean) => void
+  toggleRandomFailures: () => void
+  advanceRandomFailure: () => void
+  setFailureIntervalMin: (value: number) => void
+  setFailureIntervalMax: (value: number) => void
   setToast: (message: string | null) => void
   addNode: () => void
   setNodeTypeQuantity: (typeName: string, quantity: number) => void
@@ -305,6 +336,7 @@ function persistedTopology(value: unknown): PipelineSnapshot | null {
   const labelFontSize = readLabelFontSize(value) ?? DEFAULT_LABEL_FONT_SIZE
   return {
     ...topology,
+    nodes: normalizeNodes(topology.nodes),
     edges: normalizeEdges(topology.edges),
     groupLabels: pruneGroupLabels(groupLabels, topology.nodes, { color: labelColor, fontSize: labelFontSize }),
   }
@@ -347,6 +379,13 @@ function sceneFromSnapshot(
     nodeSpin: boolean
     snapToGrid: boolean
     selectedSignal: string | null
+    interruptedEdgeIds: string[]
+    interruptEdgeId: string | null
+    failedNodeIds: string[]
+    failNodeId: string | null
+    randomFailures: boolean
+    failureIntervalMin: number
+    failureIntervalMax: number
     edges: EdgeConfig[]
   },
 ) {
@@ -408,6 +447,27 @@ function sceneFromSnapshot(
     nodeSpin: snapshot.nodeSpin ?? current.nodeSpin,
     snapToGrid: snapshot.snapToGrid ?? current.snapToGrid,
     selectedSignal: signalStillPresent ? selectedSignal : null,
+    interruptedEdgeIds: pruneInterruptedEdgeIds(
+      snapshot.interruptedEdgeIds === undefined ? current.interruptedEdgeIds : snapshot.interruptedEdgeIds,
+      snapshot.edges,
+    ),
+    interruptEdgeId: resolveInterruptEdgeId(
+      snapshot.edges,
+      snapshot.interruptEdgeId === undefined ? current.interruptEdgeId : snapshot.interruptEdgeId,
+    ),
+    failedNodeIds: pruneFailedNodeIds(
+      snapshot.failedNodeIds === undefined ? current.failedNodeIds : snapshot.failedNodeIds,
+      snapshot.nodes,
+    ),
+    failNodeId: resolveFailNodeId(
+      snapshot.nodes,
+      snapshot.failNodeId === undefined ? current.failNodeId : snapshot.failNodeId,
+    ),
+    randomFailures: snapshot.randomFailures ?? current.randomFailures,
+    ...normalizeFailureIntervalRange(
+      snapshot.failureIntervalMin === undefined ? current.failureIntervalMin : snapshot.failureIntervalMin,
+      snapshot.failureIntervalMax === undefined ? current.failureIntervalMax : snapshot.failureIntervalMax,
+    ),
   }
 }
 
@@ -463,7 +523,10 @@ function defaultEdge(source: string, target: string, color: string): EdgeConfig 
   }
 }
 
-const initial = clonePreset(OBSERVABILITY_PRESET)
+const initial = (() => {
+  const cloned = clonePreset(OBSERVABILITY_PRESET)
+  return { nodes: normalizeNodes(cloned.nodes), edges: cloned.edges }
+})()
 
 export const usePipelineStore = create<PipelineState>()(
   persist(
@@ -521,6 +584,13 @@ export const usePipelineStore = create<PipelineState>()(
         nodeSpin: false,
         snapToGrid: false,
         selectedSignal: null,
+        interruptedEdgeIds: [],
+        interruptEdgeId: resolveInterruptEdgeId(initial.edges, 'e-otel-vl'),
+        failedNodeIds: [],
+        failNodeId: defaultFailNodeId(initial.nodes),
+        randomFailures: false,
+        failureIntervalMin: DEFAULT_FAILURE_INTERVAL_MIN,
+        failureIntervalMax: DEFAULT_FAILURE_INTERVAL_MAX,
         history: [],
         toast: null,
 
@@ -696,14 +766,116 @@ export const usePipelineStore = create<PipelineState>()(
           set({ activeRegion })
         },
         setSelectedSignal: (signal) => set({ selectedSignal: signal }),
+
+        setInterruptEdgeId: (id) =>
+          set({ interruptEdgeId: resolveInterruptEdgeId(get().edges, id) }),
+
+        toggleInterruptFlow: () => {
+          const edgeId = resolveInterruptEdgeId(get().edges, get().interruptEdgeId)
+          if (!edgeId) {
+            set({ toast: 'Choose a vector to interrupt.' })
+            return
+          }
+          const interrupted = get().interruptedEdgeIds.includes(edgeId)
+          set({
+            interruptEdgeId: edgeId,
+            interruptedEdgeIds: interrupted
+              ? get().interruptedEdgeIds.filter((id) => id !== edgeId)
+              : [...get().interruptedEdgeIds, edgeId],
+          })
+        },
+
+        setEdgeInterrupted: (id, interrupted) => {
+          const edge = get().edges.find((entry) => entry.id === id)
+          if (!edge || edge.kind === 'failover') {
+            set({ toast: 'Choose a primary vector to interrupt.' })
+            return
+          }
+          const current = get().interruptedEdgeIds
+          set({
+            interruptEdgeId: id,
+            interruptedEdgeIds: interrupted
+              ? current.includes(id)
+                ? current
+                : [...current, id]
+              : current.filter((entry) => entry !== id),
+          })
+        },
+        setFailNodeId: (id) => set({ failNodeId: resolveFailNodeId(get().nodes, id) }),
+
+        toggleFailNode: () => {
+          const nodeId = resolveFailNodeId(get().nodes, get().failNodeId)
+          if (!nodeId) {
+            set({ toast: 'Choose a node to fail.' })
+            return
+          }
+          const failed = get().failedNodeIds.includes(nodeId)
+          set({
+            failNodeId: nodeId,
+            failedNodeIds: failed
+              ? get().failedNodeIds.filter((id) => id !== nodeId)
+              : [...get().failedNodeIds, nodeId],
+          })
+        },
+
+        setNodeFailed: (id, failed) => {
+          if (!get().nodes.some((node) => node.id === id)) {
+            set({ toast: 'Choose a node to fail.' })
+            return
+          }
+          const current = get().failedNodeIds
+          set({
+            failNodeId: id,
+            failedNodeIds: failed
+              ? current.includes(id)
+                ? current
+                : [...current, id]
+              : current.filter((entry) => entry !== id),
+          })
+        },
+
+        toggleRandomFailures: () => {
+          const next = !get().randomFailures
+          set({
+            randomFailures: next,
+            failedNodeIds: next ? get().failedNodeIds : [],
+            toast: next ? 'Random node failures started.' : 'Random node failures stopped.',
+          })
+        },
+
+        advanceRandomFailure: () => {
+          if (!get().randomFailures) return
+          if (get().failedNodeIds.length > 0) {
+            set({ failedNodeIds: [] })
+            return
+          }
+          const nextId = pickRandomFailureTarget(get().nodes, get().failedNodeIds)
+          if (!nextId) {
+            set({ toast: 'No node available to fail.' })
+            return
+          }
+          set({
+            failNodeId: nextId,
+            failedNodeIds: [nextId],
+          })
+        },
+
+        setFailureIntervalMin: (value) =>
+          set(normalizeFailureIntervalRange(value, get().failureIntervalMax)),
+
+        setFailureIntervalMax: (value) =>
+          set(normalizeFailureIntervalRange(get().failureIntervalMin, value)),
+
         setToast: (message) => set({ toast: message }),
 
         addNode: () => {
           pushHistory()
           const node = defaultNode(get().nodes.length, get().activeRegion)
+          const nodes = [...get().nodes, node]
           set({
-            nodes: [...get().nodes, node],
-            groupLabels: pruneGroupLabels(get().groupLabels, [...get().nodes, node]),
+            nodes,
+            failNodeId: resolveFailNodeId(nodes, get().failNodeId),
+            groupLabels: pruneGroupLabels(get().groupLabels, nodes),
             ...nodeSelection([node.id]),
             selectedEdgeId: null,
             editMode: true,
@@ -726,8 +898,12 @@ export const usePipelineStore = create<PipelineState>()(
           )
           const fallbackId = regionMembers[regionMembers.length - 1]?.id
           set({
-            nodes: result.nodes,
-            edges: result.edges,
+            nodes: normalizeNodes(result.nodes),
+            edges: normalizeEdges(result.edges),
+            interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, result.edges),
+            interruptEdgeId: resolveInterruptEdgeId(result.edges, get().interruptEdgeId),
+            failedNodeIds: pruneFailedNodeIds(get().failedNodeIds, result.nodes),
+            failNodeId: resolveFailNodeId(result.nodes, get().failNodeId),
             groupLabels: syncGroupLabelsForNodes(get().groupLabels, get().nodes, result.nodes),
             ...nodeSelection(keptSelection.length > 0 ? keptSelection : fallbackId ? [fallbackId] : []),
             selectedEdgeId: null,
@@ -873,7 +1049,7 @@ export const usePipelineStore = create<PipelineState>()(
             !colorsMatch(nextColor, previous.color)
 
           set({
-            nodes: get().nodes.map((node) => (node.id === id ? { ...node, ...patch, id } : node)),
+            nodes: normalizeNodes(get().nodes.map((node) => (node.id === id ? { ...node, ...patch, id } : node))),
             edges: colorChanged
               ? get().edges.map((edge) => {
                   if (edge.source !== id && edge.target !== id) return edge
@@ -894,8 +1070,24 @@ export const usePipelineStore = create<PipelineState>()(
         removeNode: (id) => {
           pushHistory()
           set({
-            nodes: get().nodes.filter((node) => node.id !== id),
-            edges: get().edges.filter((edge) => edge.source !== id && edge.target !== id),
+            nodes: normalizeNodes(get().nodes.filter((node) => node.id !== id)),
+            edges: normalizeEdges(get().edges.filter((edge) => edge.source !== id && edge.target !== id)),
+            interruptedEdgeIds: pruneInterruptedEdgeIds(
+              get().interruptedEdgeIds,
+              get().edges.filter((edge) => edge.source !== id && edge.target !== id),
+            ),
+            interruptEdgeId: resolveInterruptEdgeId(
+              get().edges.filter((edge) => edge.source !== id && edge.target !== id),
+              get().interruptEdgeId,
+            ),
+            failedNodeIds: pruneFailedNodeIds(
+              get().failedNodeIds,
+              get().nodes.filter((node) => node.id !== id),
+            ),
+            failNodeId: resolveFailNodeId(
+              get().nodes.filter((node) => node.id !== id),
+              get().failNodeId === id ? null : get().failNodeId,
+            ),
             groupLabels: pruneGroupLabels(
               get().groupLabels,
               get().nodes.filter((node) => node.id !== id),
@@ -931,8 +1123,10 @@ export const usePipelineStore = create<PipelineState>()(
           pushHistory()
           const sourceColor = get().nodes.find((node) => node.id === source)?.color ?? '#69BFE0'
           const edge = defaultEdge(source, target, sourceColor)
+          const edges = [...get().edges, edge]
           set({
-            edges: [...get().edges, edge],
+            edges,
+            interruptEdgeId: resolveInterruptEdgeId(edges, get().interruptEdgeId),
             selectedEdgeId: edge.id,
             ...nodeSelection([]),
             editMode: true,
@@ -941,16 +1135,24 @@ export const usePipelineStore = create<PipelineState>()(
         },
 
         updateEdge: (id, patch) => {
+          const edges = normalizeEdges(
+            get().edges.map((edge) => (edge.id === id ? { ...edge, ...patch, id } : edge)),
+          )
           set({
-            edges: get().edges.map((edge) => (edge.id === id ? normalizeEdge({ ...edge, ...patch, id }) : edge)),
+            edges,
+            interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, edges),
+            interruptEdgeId: resolveInterruptEdgeId(edges, get().interruptEdgeId),
             presetId: 'custom',
           })
         },
 
         removeEdge: (id) => {
           pushHistory()
+          const edges = normalizeEdges(get().edges.filter((edge) => edge.id !== id))
           set({
-            edges: get().edges.filter((edge) => edge.id !== id),
+            edges,
+            interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, edges),
+            interruptEdgeId: resolveInterruptEdgeId(edges, get().interruptEdgeId),
             selectedEdgeId: get().selectedEdgeId === id ? null : get().selectedEdgeId,
             presetId: 'custom',
           })
@@ -964,10 +1166,14 @@ export const usePipelineStore = create<PipelineState>()(
             return
           }
           set({
-            nodes: structuredClone(previous.nodes),
+            nodes: normalizeNodes(structuredClone(previous.nodes)),
             edges: structuredClone(previous.edges),
             groupLabels: structuredClone(previous.groupLabels ?? []),
             history: history.slice(0, -1),
+            interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, previous.edges),
+            interruptEdgeId: resolveInterruptEdgeId(previous.edges, get().interruptEdgeId),
+            failedNodeIds: pruneFailedNodeIds(get().failedNodeIds, previous.nodes),
+            failNodeId: resolveFailNodeId(previous.nodes, get().failNodeId),
             ...nodeSelection([]),
             selectedEdgeId: null,
             presetId: 'custom',
@@ -978,7 +1184,7 @@ export const usePipelineStore = create<PipelineState>()(
           pushHistory()
           const cloned = clonePreset(OBSERVABILITY_PRESET)
           set({
-            nodes: cloned.nodes,
+            nodes: normalizeNodes(cloned.nodes),
             edges: cloned.edges,
             groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
@@ -1007,6 +1213,11 @@ export const usePipelineStore = create<PipelineState>()(
             ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
+            interruptedEdgeIds: [],
+            interruptEdgeId: resolveInterruptEdgeId(cloned.edges, 'e-otel-vl'),
+            failedNodeIds: [],
+            failNodeId: defaultFailNodeId(cloned.nodes),
+            randomFailures: false,
             alertActive: false,
             alertSourceId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).sourceId,
             alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
@@ -1027,7 +1238,7 @@ export const usePipelineStore = create<PipelineState>()(
           pushHistory()
           const cloned = clonePreset(preset)
           set({
-            nodes: cloned.nodes,
+            nodes: normalizeNodes(cloned.nodes),
             edges: cloned.edges,
             groupLabels: [],
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
@@ -1047,6 +1258,11 @@ export const usePipelineStore = create<PipelineState>()(
             ...nodeSelection([]),
             selectedEdgeId: null,
             selectedSignal: null,
+            interruptedEdgeIds: [],
+            interruptEdgeId: resolveInterruptEdgeId(cloned.edges, null),
+            failedNodeIds: [],
+            failNodeId: defaultFailNodeId(cloned.nodes),
+            randomFailures: false,
             alertActive: false,
             alertSourceId: defaultAlertEndpoints(cloned.nodes).sourceId,
             alertTargetId: defaultAlertEndpoints(cloned.nodes).targetId,
@@ -1063,10 +1279,12 @@ export const usePipelineStore = create<PipelineState>()(
           const nodeSize = snapshot.nodeSize === undefined ? get().nodeSize : clampNodeSize(snapshot.nodeSize)
           set({
             ...sceneFromSnapshot(snapshot, get()),
-            nodes: structuredClone(snapshot.nodes).map((node) => ({
-              ...node,
-              position: clampNodePosition(node.position, nodeSize),
-            })),
+            nodes: normalizeNodes(
+              structuredClone(snapshot.nodes).map((node) => ({
+                ...node,
+                position: clampNodePosition(node.position, nodeSize),
+              })),
+            ),
             edges: normalizeEdges(structuredClone(snapshot.edges)),
             groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes, {
               color: snapshot.labelColor ?? get().labelColor,
@@ -1086,10 +1304,12 @@ export const usePipelineStore = create<PipelineState>()(
           const nodeSize = snapshot.nodeSize === undefined ? get().nodeSize : clampNodeSize(snapshot.nodeSize)
           set({
             ...sceneFromSnapshot(snapshot, get()),
-            nodes: structuredClone(snapshot.nodes).map((node) => ({
-              ...node,
-              position: clampNodePosition(node.position, nodeSize),
-            })),
+            nodes: normalizeNodes(
+              structuredClone(snapshot.nodes).map((node) => ({
+                ...node,
+                position: clampNodePosition(node.position, nodeSize),
+              })),
+            ),
             edges: normalizeEdges(structuredClone(snapshot.edges)),
             groupLabels: pruneGroupLabels(structuredClone(snapshot.groupLabels ?? []), snapshot.nodes, {
               color: snapshot.labelColor ?? get().labelColor,
@@ -1135,6 +1355,13 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpin: state.nodeSpin,
             snapToGrid: state.snapToGrid,
             selectedSignal: state.selectedSignal,
+            interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
+            interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
+            failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
+            failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
+            randomFailures: state.randomFailures,
+            failureIntervalMin: state.failureIntervalMin,
+            failureIntervalMax: state.failureIntervalMax,
           }
         },
       }
@@ -1179,6 +1406,13 @@ export const usePipelineStore = create<PipelineState>()(
         nodeSpin: state.nodeSpin,
         snapToGrid: state.snapToGrid,
         selectedSignal: state.selectedSignal,
+        interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
+        interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
+        failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
+        failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
+        randomFailures: state.randomFailures,
+        failureIntervalMin: state.failureIntervalMin,
+        failureIntervalMax: state.failureIntervalMax,
       }),
       merge: (persisted, current) => {
         const topology = persistedTopology(persisted)
@@ -1273,12 +1507,34 @@ export const usePipelineStore = create<PipelineState>()(
         const selectedSignal = readSelectedSignal(persisted)
         const signalStillPresent =
           selectedSignal && topology.edges.some((edge) => edge.signalTag === selectedSignal)
+        const interruptedEdgeIds = pruneInterruptedEdgeIds(
+          typeof persisted === 'object' &&
+            persisted !== null &&
+            'interruptedEdgeIds' in persisted &&
+            Array.isArray((persisted as { interruptedEdgeIds?: unknown }).interruptedEdgeIds)
+            ? ((persisted as { interruptedEdgeIds: unknown[] }).interruptedEdgeIds.filter(
+                (id): id is string => typeof id === 'string',
+              ))
+            : current.interruptedEdgeIds,
+          topology.edges,
+        )
+        const interruptEdgeId = resolveInterruptEdgeId(
+          topology.edges,
+          typeof persisted === 'object' && persisted !== null && 'interruptEdgeId' in persisted
+            ? typeof (persisted as { interruptEdgeId?: unknown }).interruptEdgeId === 'string' ||
+              (persisted as { interruptEdgeId?: unknown }).interruptEdgeId === null
+              ? ((persisted as { interruptEdgeId: string | null }).interruptEdgeId)
+              : current.interruptEdgeId
+            : current.interruptEdgeId,
+        )
         return {
           ...current,
-          nodes: topology.nodes.map((node) => ({
-            ...node,
-            position: clampNodePosition(node.position, nodeSize),
-          })),
+          nodes: normalizeNodes(
+            topology.nodes.map((node) => ({
+              ...node,
+              position: clampNodePosition(node.position, nodeSize),
+            })),
+          ),
           edges: normalizeEdges(topology.edges),
           groupLabels: topology.groupLabels ?? [],
           presetId,
@@ -1321,6 +1577,43 @@ export const usePipelineStore = create<PipelineState>()(
           snapToGrid,
           selectedSignal:
             selectedSignal === undefined ? current.selectedSignal : signalStillPresent ? selectedSignal : null,
+          interruptedEdgeIds,
+          interruptEdgeId,
+          failedNodeIds: pruneFailedNodeIds(
+            typeof persisted === 'object' &&
+              persisted !== null &&
+              'failedNodeIds' in persisted &&
+              Array.isArray((persisted as { failedNodeIds?: unknown }).failedNodeIds)
+              ? ((persisted as { failedNodeIds: unknown[] }).failedNodeIds.filter(
+                  (id): id is string => typeof id === 'string',
+                ))
+              : current.failedNodeIds,
+            topology.nodes,
+          ),
+          failNodeId: resolveFailNodeId(
+            topology.nodes,
+            typeof persisted === 'object' && persisted !== null && 'failNodeId' in persisted
+              ? typeof (persisted as { failNodeId?: unknown }).failNodeId === 'string' ||
+                (persisted as { failNodeId?: unknown }).failNodeId === null
+                ? ((persisted as { failNodeId: string | null }).failNodeId)
+                : current.failNodeId
+              : current.failNodeId,
+          ),
+          randomFailures: readBoolean(persisted, 'randomFailures') ?? current.randomFailures,
+          ...normalizeFailureIntervalRange(
+            typeof persisted === 'object' &&
+              persisted !== null &&
+              'failureIntervalMin' in persisted &&
+              typeof (persisted as { failureIntervalMin?: unknown }).failureIntervalMin === 'number'
+              ? (persisted as { failureIntervalMin: number }).failureIntervalMin
+              : current.failureIntervalMin,
+            typeof persisted === 'object' &&
+              persisted !== null &&
+              'failureIntervalMax' in persisted &&
+              typeof (persisted as { failureIntervalMax?: unknown }).failureIntervalMax === 'number'
+              ? (persisted as { failureIntervalMax: number }).failureIntervalMax
+              : current.failureIntervalMax,
+          ),
         }
       },
     },

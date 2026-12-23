@@ -14,12 +14,20 @@ import {
   clampLabelDistance,
   clampNodeSize,
 } from '../lib/constants'
+import { failoverIsActive, isFailoverEdge, primaryEdges } from '../lib/failover'
+import {
+  failoverNodeIsActive,
+  isFailoverNode,
+  nodeIsFailed,
+  primaryNodes,
+} from '../lib/nodeFailover'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { THEME_PRESETS } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
 import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfTypeInRegion, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { AnimationControl } from './AnimationControl'
+import { FailureControl } from './FailureControl'
 import { ExportPanel } from './ExportPanel'
 import type { PipelineSceneHandle } from './PipelineScene3D'
 import { RegionsControl } from './RegionsControl'
@@ -29,14 +37,18 @@ import {
   COLOR_PALETTE,
   COLOR_SWATCHES,
   DEFAULT_RESPONSE_COLOR,
+  EDGE_KINDS,
   FLOW_DIRECTIONS,
   LINE_STYLES,
+  NODE_KINDS,
   NODE_SHAPES,
   PACKET_SHAPES,
   type EdgeConfig,
+  type EdgeKind,
   type FlowDirection,
   type LineStyle,
   type NodeConfig,
+  type NodeKind,
   type NodeShape,
   type PacketShape,
   type Vec3,
@@ -254,6 +266,16 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const addEdge = usePipelineStore((state) => state.addEdge)
   const updateEdge = usePipelineStore((state) => state.updateEdge)
   const removeEdge = usePipelineStore((state) => state.removeEdge)
+  const interruptedEdgeIds = usePipelineStore((state) => state.interruptedEdgeIds)
+  const interruptEdgeId = usePipelineStore((state) => state.interruptEdgeId)
+  const failedNodeIds = usePipelineStore((state) => state.failedNodeIds)
+  const failNodeId = usePipelineStore((state) => state.failNodeId)
+  const setInterruptEdgeId = usePipelineStore((state) => state.setInterruptEdgeId)
+  const toggleInterruptFlow = usePipelineStore((state) => state.toggleInterruptFlow)
+  const setFailNodeId = usePipelineStore((state) => state.setFailNodeId)
+  const toggleFailNode = usePipelineStore((state) => state.toggleFailNode)
+  const setEdgeInterrupted = usePipelineStore((state) => state.setEdgeInterrupted)
+  const setNodeFailed = usePipelineStore((state) => state.setNodeFailed)
   const selectNode = usePipelineStore((state) => state.selectNode)
   const toggleNodeSelection = usePipelineStore((state) => state.toggleNodeSelection)
   const selectEdge = usePipelineStore((state) => state.selectEdge)
@@ -272,6 +294,17 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null
+  const interruptibleEdges = primaryEdges(edges)
+  const failCandidates = primaryNodes(nodes)
+  const interruptActive = Boolean(interruptEdgeId && interruptedEdgeIds.includes(interruptEdgeId))
+  const failActive = Boolean(failNodeId && failedNodeIds.includes(failNodeId))
+  const edgeLabel = (edgeId: string) => {
+    const edge = edges.find((entry) => entry.id === edgeId)
+    if (!edge) return edgeId
+    const source = nodes.find((node) => node.id === edge.source)?.label ?? edge.source
+    const target = nodes.find((node) => node.id === edge.target)?.label ?? edge.target
+    return `${source} → ${target}`
+  }
   const [nodeType, setNodeType] = useState('VictoriaMetrics')
   const [quantity, setQuantity] = useState(1)
   const [labelText, setLabelText] = useState('')
@@ -392,6 +425,14 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               onOpenChange={(open) => setSectionOpen('Animate', open)}
             >
               <AnimationControl />
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="Failures"
+              open={sectionOpen('Failures')}
+              onOpenChange={(open) => setSectionOpen('Failures', open)}
+            >
+              <FailureControl />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -761,7 +802,15 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
                   <span className="h-2.5 w-2.5 rounded-full" style={{ background: node.color }} />
                   <span className="font-mono text-[11px] text-[var(--theme-text)]">{node.label}</span>
                 </span>
-                <span className="font-mono text-[10px] text-[var(--theme-muted)]">{node.shape}</span>
+                <span className="font-mono text-[10px] text-[var(--theme-muted)]">
+                  {nodeIsFailed(node.id, failedNodeIds)
+                    ? 'failed'
+                    : isFailoverNode(node)
+                      ? failoverNodeIsActive(node, nodes, edges, failedNodeIds, interruptedEdgeIds)
+                        ? 'failover on'
+                        : 'failover'
+                      : node.shape}
+                </span>
               </button>
             ))}
           </div>
@@ -779,7 +828,10 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
         {selectedNode ? (
           <NodeEditor
             node={selectedNode}
+            nodes={nodes}
+            failed={failedNodeIds.includes(selectedNode.id)}
             onChange={(patch) => updateNode(selectedNode.id, patch)}
+            onFail={(failed) => setNodeFailed(selectedNode.id, failed)}
             onRemove={() => removeNode(selectedNode.id)}
           />
         ) : (
@@ -804,6 +856,59 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
 
         {tab === 'vectors' && (
           <>
+        <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
+          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Flow</div>
+          <div>
+            <FieldLabel>Vector</FieldLabel>
+            <select
+              value={interruptEdgeId ?? ''}
+              onChange={(event) => setInterruptEdgeId(event.target.value || null)}
+              className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
+              aria-label="Vector to interrupt"
+            >
+              {interruptibleEdges.map((edge) => (
+                <option key={edge.id} value={edge.id}>
+                  {edgeLabel(edge.id)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={toggleInterruptFlow}
+            className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
+              interruptActive
+                ? 'border-[#E9BC67] text-[#E9BC67]'
+                : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+            }`}
+          >
+            {interruptActive ? 'Restore flow' : 'Interrupt flow'}
+          </button>
+          <div>
+            <FieldLabel>Node</FieldLabel>
+            <select
+              value={failNodeId ?? ''}
+              onChange={(event) => setFailNodeId(event.target.value || null)}
+              className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
+              aria-label="Node to fail"
+            >
+              {failCandidates.map((node) => (
+                <option key={node.id} value={node.id}>
+                  {node.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={toggleFailNode}
+            className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
+              failActive ? 'border-[#F27570] text-[#F27570]' : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+            }`}
+          >
+            {failActive ? 'Restore node' : 'Fail node'}
+          </button>
+        </section>
         <section>
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Vectors</h2>
@@ -825,7 +930,17 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
                   <span className="truncate font-mono text-[10px] text-[var(--theme-text)]">
                     {source} → {target}
                   </span>
-                  <span className="ml-2 shrink-0 font-mono text-[10px] text-[var(--theme-muted)]">{edge.flowDirection}</span>
+                  <span className="ml-2 shrink-0 font-mono text-[10px] text-[var(--theme-muted)]">
+                    {isFailoverEdge(edge)
+                      ? failoverIsActive(edge, interruptedEdgeIds, edges, nodes, failedNodeIds)
+                        ? 'failover on'
+                        : 'failover'
+                      : interruptedEdgeIds.includes(edge.id) ||
+                          failedNodeIds.includes(edge.source) ||
+                          failedNodeIds.includes(edge.target)
+                        ? 'interrupted'
+                        : edge.flowDirection}
+                  </span>
                 </button>
               )
             })}
@@ -836,7 +951,10 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
           <EdgeEditor
             edge={selectedEdge}
             nodes={nodes}
+            edges={edges}
+            interrupted={interruptedEdgeIds.includes(selectedEdge.id)}
             onChange={(patch) => updateEdge(selectedEdge.id, patch)}
+            onInterrupt={(interrupted) => setEdgeInterrupted(selectedEdge.id, interrupted)}
             onRemove={() => removeEdge(selectedEdge.id)}
           />
         ) : (
@@ -851,13 +969,20 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
 
 function NodeEditor({
   node,
+  nodes,
+  failed,
   onChange,
+  onFail,
   onRemove,
 }: {
   node: NodeConfig
+  nodes: NodeConfig[]
+  failed: boolean
   onChange: (patch: Partial<NodeConfig>) => void
+  onFail: (failed: boolean) => void
   onRemove: () => void
 }) {
+  const watchOptions = primaryNodes(nodes).filter((entry) => entry.id !== node.id)
   return (
     <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
       <div className="flex items-center justify-between">
@@ -903,6 +1028,57 @@ function NodeEditor({
           ))}
         </select>
       </div>
+      <div>
+        <FieldLabel>Node type</FieldLabel>
+        <select
+          value={node.kind ?? 'primary'}
+          onChange={(event) => {
+            const kind = event.target.value as NodeKind
+            if (kind === 'failover') {
+              onChange({
+                kind,
+                failoverFor: node.failoverFor ?? watchOptions[0]?.id,
+              })
+              return
+            }
+            onChange({ kind: 'primary', failoverFor: undefined })
+          }}
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
+        >
+          {NODE_KINDS.map((kind) => (
+            <option key={kind} value={kind}>
+              {kind}
+            </option>
+          ))}
+        </select>
+      </div>
+      {isFailoverNode(node) ? (
+        <div>
+          <FieldLabel>Activates when</FieldLabel>
+          <select
+            value={node.failoverFor ?? ''}
+            onChange={(event) => onChange({ failoverFor: event.target.value || undefined })}
+            className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
+          >
+            <option value="">Choose a primary node</option>
+            {watchOptions.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onFail(!failed)}
+          className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
+            failed ? 'border-[#F27570] text-[#F27570]' : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+          }`}
+        >
+          {failed ? 'Restore node' : 'Fail node'}
+        </button>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <label className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
           <input
@@ -987,14 +1163,27 @@ function EdgeCreator({
 function EdgeEditor({
   edge,
   nodes,
+  edges,
+  interrupted,
   onChange,
+  onInterrupt,
   onRemove,
 }: {
   edge: EdgeConfig
   nodes: NodeConfig[]
+  edges: EdgeConfig[]
+  interrupted: boolean
   onChange: (patch: Partial<EdgeConfig>) => void
+  onInterrupt: (interrupted: boolean) => void
   onRemove: () => void
 }) {
+  const watchOptions = primaryEdges(edges).filter((entry) => entry.id !== edge.id)
+  const edgeName = (entry: EdgeConfig) => {
+    const source = nodes.find((node) => node.id === entry.source)?.label ?? entry.source
+    const target = nodes.find((node) => node.id === entry.target)?.label ?? entry.target
+    return `${source} → ${target}`
+  }
+
   return (
     <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
       <div className="flex items-center justify-between">
@@ -1033,6 +1222,60 @@ function EdgeEditor({
           </select>
         </div>
       </div>
+      <div>
+        <FieldLabel>Vector type</FieldLabel>
+        <select
+          value={edge.kind ?? 'flow'}
+          onChange={(event) => {
+            const kind = event.target.value as EdgeKind
+            if (kind === 'failover') {
+              onChange({
+                kind,
+                failoverFor: edge.failoverFor ?? watchOptions[0]?.id,
+                lineStyle: edge.lineStyle ?? 'dotted',
+              })
+              return
+            }
+            onChange({ kind: 'flow', failoverFor: undefined })
+          }}
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
+        >
+          {EDGE_KINDS.map((kind) => (
+            <option key={kind} value={kind}>
+              {kind === 'failover' ? 'failover' : 'flow'}
+            </option>
+          ))}
+        </select>
+      </div>
+      {isFailoverEdge(edge) ? (
+        <div>
+          <FieldLabel>Activates when</FieldLabel>
+          <select
+            value={edge.failoverFor ?? ''}
+            onChange={(event) => onChange({ failoverFor: event.target.value || undefined })}
+            className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
+          >
+            <option value="">Choose a primary vector</option>
+            {watchOptions.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {edgeName(entry)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onInterrupt(!interrupted)}
+          className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
+            interrupted
+              ? 'border-[#E9BC67] text-[#E9BC67]'
+              : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+          }`}
+        >
+          {interrupted ? 'Restore flow' : 'Interrupt flow'}
+        </button>
+      )}
       <div>
         <FieldLabel>Flow direction</FieldLabel>
         <select

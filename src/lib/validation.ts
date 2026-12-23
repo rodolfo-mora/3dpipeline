@@ -16,7 +16,9 @@ import {
   type Vec3,
 } from '../types/pipeline'
 import { isGroupLabel, pruneGroupLabels } from './groupLabels'
-import { isLineStyle, isPacketShape, normalizeEdges } from './links'
+import { isEdgeKind } from './failover'
+import { isNodeKind } from './nodeFailover'
+import { isLineStyle, isPacketShape, normalizeEdges, normalizeNodes } from './links'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -89,7 +91,9 @@ export function isNodeConfig(value: unknown): value is NodeConfig {
     (value.nodeType === undefined || typeof value.nodeType === 'string') &&
     isVec3(value.position) &&
     (value.hasPulseRing === undefined || typeof value.hasPulseRing === 'boolean') &&
-    (value.hasAlertRing === undefined || typeof value.hasAlertRing === 'boolean')
+    (value.hasAlertRing === undefined || typeof value.hasAlertRing === 'boolean') &&
+    (value.kind === undefined || isNodeKind(value.kind)) &&
+    (value.failoverFor === undefined || typeof value.failoverFor === 'string')
   )
 }
 
@@ -108,7 +112,9 @@ export function isEdgeConfig(value: unknown): value is EdgeConfig {
     (value.lineWidth === undefined || isFiniteNumber(value.lineWidth)) &&
     (value.lineStyle === undefined || isLineStyle(value.lineStyle)) &&
     (value.packetSize === undefined || isFiniteNumber(value.packetSize)) &&
-    (value.packetShape === undefined || isPacketShape(value.packetShape))
+    (value.packetShape === undefined || isPacketShape(value.packetShape)) &&
+    (value.kind === undefined || isEdgeKind(value.kind)) &&
+    (value.failoverFor === undefined || typeof value.failoverFor === 'string')
   )
 }
 
@@ -188,6 +194,41 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   ) {
     return false
   }
+  if (
+    value.interruptedEdgeIds !== undefined &&
+    (!Array.isArray(value.interruptedEdgeIds) || !value.interruptedEdgeIds.every((id) => typeof id === 'string'))
+  ) {
+    return false
+  }
+  if (
+    value.interruptEdgeId !== undefined &&
+    value.interruptEdgeId !== null &&
+    typeof value.interruptEdgeId !== 'string'
+  ) {
+    return false
+  }
+  if (
+    value.failedNodeIds !== undefined &&
+    (!Array.isArray(value.failedNodeIds) || !value.failedNodeIds.every((id) => typeof id === 'string'))
+  ) {
+    return false
+  }
+  if (value.failNodeId !== undefined && value.failNodeId !== null && typeof value.failNodeId !== 'string') {
+    return false
+  }
+  if (value.randomFailures !== undefined && typeof value.randomFailures !== 'boolean') return false
+  if (
+    value.failureIntervalMin !== undefined &&
+    !(typeof value.failureIntervalMin === 'number' && Number.isFinite(value.failureIntervalMin))
+  ) {
+    return false
+  }
+  if (
+    value.failureIntervalMax !== undefined &&
+    !(typeof value.failureIntervalMax === 'number' && Number.isFinite(value.failureIntervalMax))
+  ) {
+    return false
+  }
   if (value.groupLabels !== undefined && (!Array.isArray(value.groupLabels) || !value.groupLabels.every(isGroupLabel))) {
     return false
   }
@@ -202,7 +243,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
   const parsed: unknown = JSON.parse(raw)
   if (isPipelineSnapshot(parsed)) {
     return {
-      nodes: parsed.nodes,
+      nodes: normalizeNodes(parsed.nodes),
       edges: normalizeEdges(parsed.edges),
       groupLabels: pruneGroupLabels(parsed.groupLabels ?? [], parsed.nodes, {
         color: parsed.labelColor ?? '#EDE6D9',
@@ -233,6 +274,13 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       nodeSpin: parsed.nodeSpin,
       snapToGrid: parsed.snapToGrid,
       selectedSignal: parsed.selectedSignal,
+      interruptedEdgeIds: parsed.interruptedEdgeIds,
+      interruptEdgeId: parsed.interruptEdgeId,
+      failedNodeIds: parsed.failedNodeIds,
+      failNodeId: parsed.failNodeId,
+      randomFailures: parsed.randomFailures,
+      failureIntervalMin: parsed.failureIntervalMin,
+      failureIntervalMax: parsed.failureIntervalMax,
     }
   }
 

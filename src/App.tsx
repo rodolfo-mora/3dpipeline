@@ -7,6 +7,7 @@ import { PipelineScene3D, type PipelineSceneHandle } from './components/Pipeline
 import { SignalLegend } from './components/SignalLegend'
 import { SnapHeightControl } from './components/SnapHeightControl'
 import { clampEditorWidth } from './lib/constants'
+import { nextFailureDelayMs } from './lib/nodeFailover'
 import { applyTheme } from './lib/theme'
 import { usePipelineStore } from './store/usePipelineStore'
 
@@ -29,6 +30,10 @@ export default function App() {
   const toast = usePipelineStore((state) => state.toast)
   const setToast = usePipelineStore((state) => state.setToast)
   const alertActive = usePipelineStore((state) => state.alertActive)
+  const randomFailures = usePipelineStore((state) => state.randomFailures)
+  const failureIntervalMin = usePipelineStore((state) => state.failureIntervalMin)
+  const failureIntervalMax = usePipelineStore((state) => state.failureIntervalMax)
+  const advanceRandomFailure = usePipelineStore((state) => state.advanceRandomFailure)
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const connectionCount = selectedNode
@@ -44,6 +49,19 @@ export default function App() {
     const id = window.setTimeout(() => setToast(null), 2800)
     return () => window.clearTimeout(id)
   }, [toast, setToast])
+
+  useEffect(() => {
+    if (!randomFailures) return
+    let timeoutId = 0
+    const schedule = () => {
+      timeoutId = window.setTimeout(() => {
+        advanceRandomFailure()
+        schedule()
+      }, nextFailureDelayMs(failureIntervalMin, failureIntervalMax))
+    }
+    schedule()
+    return () => window.clearTimeout(timeoutId)
+  }, [randomFailures, failureIntervalMin, failureIntervalMax, advanceRandomFailure])
 
   useEffect(() => {
     const onResize = () => {

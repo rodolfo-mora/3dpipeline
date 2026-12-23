@@ -23,7 +23,15 @@ import {
 } from '../lib/constants'
 import { sampleRegionAnimation } from '../lib/regionAnimation'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
-import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
+import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
+import {
+  FAILED_NODE_COLOR,
+  FAILED_NODE_OPACITY,
+  STANDBY_NODE_OPACITY,
+  nodeIsFailed,
+  nodeIsStandbyFailover,
+} from '../lib/nodeFailover'
+import { edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { drawNodeSilhouette } from '../lib/nodeSilhouettes'
 import {
   exportCanvasPng,
@@ -181,6 +189,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const alertActive = usePipelineStore((state) => state.alertActive)
   const alertSourceId = usePipelineStore((state) => state.alertSourceId)
   const alertTargetId = usePipelineStore((state) => state.alertTargetId)
+  const interruptedEdgeIds = usePipelineStore((state) => state.interruptedEdgeIds)
+  const failedNodeIds = usePipelineStore((state) => state.failedNodeIds)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
@@ -196,6 +206,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const alertRef = useRef(alertActive)
   const alertSourceRef = useRef(alertSourceId)
   const alertTargetRef = useRef(alertTargetId)
+  const interruptedRef = useRef(interruptedEdgeIds)
+  const failedNodeIdsRef = useRef(failedNodeIds)
   const backgroundRef = useRef(backgroundColor)
   const floorRef = useRef(floorColor)
   const labelColorRef = useRef(labelColor)
@@ -215,6 +227,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     alertRef.current = alertActive
     alertSourceRef.current = alertSourceId
     alertTargetRef.current = alertTargetId
+    interruptedRef.current = interruptedEdgeIds
+    failedNodeIdsRef.current = failedNodeIds
     backgroundRef.current = backgroundColor
     floorRef.current = floorColor
     labelColorRef.current = labelColor
@@ -231,6 +245,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     alertActive,
     alertSourceId,
     alertTargetId,
+    interruptedEdgeIds,
+    failedNodeIds,
     backgroundColor,
     floorColor,
     labelColor,
@@ -350,7 +366,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         state.alertActive && state.alertSourceId && state.alertTargetId && state.alertSourceId !== state.alertTargetId
           ? [...state.edges, alertRouteEdge(state.alertSourceId, state.alertTargetId)]
           : state.edges
+      const interrupted = state.interruptedEdgeIds
+      const failed = state.failedNodeIds
       for (const edge of renderEdges) {
+        if (!edgeCarriesPackets(edge, interrupted, state.edges, state.nodes, failed)) continue
         const add = (color: string, reverse: boolean, start: number) => {
           for (let index = 0; index < copies; index += 1) {
             const step = index / copies
@@ -501,10 +520,17 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         const matchesSignal = !signal || edge.signalTag === signal
         const selectedRelated =
           !selected || selectedIds.includes(edge.source) || selectedIds.includes(edge.target)
-        ctx.globalAlpha = !matchesSignal || !selectedRelated ? 0.16 : 0.9
+        const interrupted = interruptedRef.current
+        const failed = failedNodeIdsRef.current
+        const flowingOpacity = edgeFlowOpacity(edge, interrupted, edgesRef.current, 0.9, nodesRef.current, failed)
+        ctx.globalAlpha = !matchesSignal || !selectedRelated ? 0.16 : flowingOpacity
         ctx.strokeStyle = hexOr(edge.color, edge.id === 'alert-route' ? ALERT_COLOR : '#8aa0a6')
         ctx.lineWidth = Math.max(1.2, edgeLineWidth(edge) * view.scale * 2.2)
-        ctx.setLineDash(edgeLineStyle(edge) === 'dotted' ? [ctx.lineWidth * 0.4, ctx.lineWidth * 1.8] : [])
+        ctx.setLineDash(
+          edgeUsesBrokenDash(edge, interrupted, edgesRef.current, nodesRef.current, failed)
+            ? [ctx.lineWidth * 0.4, ctx.lineWidth * 1.8]
+            : [],
+        )
         ctx.beginPath()
         ctx.moveTo(start.x, start.y)
         ctx.quadraticCurveTo(control.x, control.y, end.x, end.y)
@@ -556,9 +582,23 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         const point = worldToScreen(position[0], position[2])
         const matchesSignal = !signal || nodeMatchesSignal(node.id, signal)
         const selectedRelated = !selected || connectedToSelection(node.id)
+        const failed = nodeIsFailed(node.id, failedNodeIdsRef.current)
+        const standby = nodeIsStandbyFailover(
+          node,
+          nodesRef.current,
+          edgesRef.current,
+          failedNodeIdsRef.current,
+          interruptedRef.current,
+        )
         const dimmed = !matchesSignal || !selectedRelated
         const radius = NODE_RADIUS * view.scale * nodeSizeRef.current
-        ctx.globalAlpha = dimmed ? 0.28 : 1
+        ctx.globalAlpha = failed
+          ? FAILED_NODE_OPACITY
+          : standby
+            ? STANDBY_NODE_OPACITY
+            : dimmed
+              ? 0.28
+              : 1
         const nodeColor = hexOr(node.color, '#69BFE0')
         const lowContrast = colorDistance(nodeColor, background) < 48
         ctx.fillStyle = nodeColor
@@ -569,7 +609,14 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
             : 'rgba(237,230,217,0.45)'
         ctx.lineWidth = selectedIds.includes(node.id) || lowContrast ? 2 : 1
         drawNodeSilhouette(ctx, node.shape, point.x, point.y, radius)
-        if (alertRef.current && nodeShowsAlert(node, alertSourceRef.current, alertTargetRef.current)) {
+        if (failed) {
+          ctx.globalAlpha = 0.9
+          ctx.strokeStyle = FAILED_NODE_COLOR
+          ctx.lineWidth = 2
+          ctx.beginPath()
+          ctx.arc(point.x, point.y, radius + 6, 0, Math.PI * 2)
+          ctx.stroke()
+        } else if (alertRef.current && nodeShowsAlert(node, alertSourceRef.current, alertTargetRef.current)) {
           ctx.strokeStyle = '#F27570'
           ctx.lineWidth = 2
           ctx.beginPath()
@@ -581,8 +628,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.textAlign = 'center'
         ctx.textBaseline = 'top'
         const labelGap = 8 * labelDistanceRef.current
+        ctx.globalAlpha = failed || standby || dimmed ? 0.35 : 1
         ctx.fillText(node.label, point.x, point.y + radius + labelGap)
-        ctx.globalAlpha = dimmed ? 0.2 : 0.72
+        ctx.globalAlpha = failed || standby || dimmed ? 0.2 : 0.72
         ctx.font = `${Math.max(7, labelSize - 1)}px "JetBrains Mono", ui-monospace, monospace`
         ctx.fillText(node.subtitle, point.x, point.y + radius + labelGap + labelSize + 2)
         ctx.globalAlpha = 1
@@ -962,7 +1010,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         state.trafficMode !== previous.trafficMode ||
         state.alertActive !== previous.alertActive ||
         state.alertSourceId !== previous.alertSourceId ||
-        state.alertTargetId !== previous.alertTargetId
+        state.alertTargetId !== previous.alertTargetId ||
+        state.interruptedEdgeIds !== previous.interruptedEdgeIds ||
+        state.failedNodeIds !== previous.failedNodeIds ||
+        state.nodes !== previous.nodes
       ) {
         rebuildPackets()
       }

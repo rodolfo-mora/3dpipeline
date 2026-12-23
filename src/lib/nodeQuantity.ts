@@ -143,15 +143,25 @@ export function applyNodeTypeQuantity(
     }
     nextNodes = [...nextNodes, ...created]
     for (const replica of created) {
+      const clonedIds = new Map<string, string>()
+      const clonedEdges: EdgeConfig[] = []
       for (const edge of templateEdges) {
         const source = edge.source === anchor.id ? replica.id : edge.source
         const target = edge.target === anchor.id ? replica.id : edge.target
         if (source === target || edgeExists(nextEdges, source, target)) continue
-        nextEdges.push({
+        const id = createId('edge')
+        clonedIds.set(edge.id, id)
+        clonedEdges.push({
           ...structuredClone(edge),
-          id: createId('edge'),
+          id,
           source,
           target,
+        })
+      }
+      for (const edge of clonedEdges) {
+        nextEdges.push({
+          ...edge,
+          failoverFor: edge.failoverFor ? (clonedIds.get(edge.failoverFor) ?? edge.failoverFor) : edge.failoverFor,
         })
       }
     }

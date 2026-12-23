@@ -6,6 +6,8 @@ import {
   clampLineWidth,
   clampPacketSize,
 } from './constants'
+import { isEdgeKind, normalizeFailoverFields } from './failover'
+import { normalizeNodes } from './nodeFailover'
 import {
   LINE_STYLES,
   PACKET_SHAPES,
@@ -49,5 +51,8 @@ export function normalizeEdge(edge: EdgeConfig): EdgeConfig {
 }
 
 export function normalizeEdges(edges: EdgeConfig[]): EdgeConfig[] {
-  return edges.map(normalizeEdge)
+  const normalized = edges.map(normalizeEdge)
+  return normalized.map((edge) => normalizeFailoverFields(edge, normalized))
 }
+
+export { isEdgeKind, normalizeNodes }

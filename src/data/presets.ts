@@ -3,7 +3,7 @@ import type { PipelinePreset } from '../types/pipeline'
 export const OBSERVABILITY_PRESET: PipelinePreset = {
   id: 'observability',
   name: 'Observability Pipeline',
-  description: 'OTel collection into VictoriaStack, Grafana, AI SRE, and Alertmanager.',
+  description: 'OTel collection into VictoriaStack, Grafana, AI SRE, Alertmanager, and a Kafka failover node.',
   nodes: [
     {
       id: 'k8s-pods',
@@ -89,6 +89,17 @@ export const OBSERVABILITY_PRESET: PipelinePreset = {
       icon: 'bell',
       position: [8.15, 0.02, 2.05],
       hasAlertRing: true,
+    },
+    {
+      id: 'kafka',
+      label: 'Kafka',
+      subtitle: 'Streaming buffer',
+      color: '#EDE6D9',
+      shape: 'stream',
+      icon: 'workflow',
+      position: [1.55, 0.18, 5.05],
+      kind: 'failover',
+      failoverFor: 'vl',
     },
   ],
   edges: [
@@ -224,6 +235,19 @@ export const OBSERVABILITY_PRESET: PipelinePreset = {
       packetSpeed: 0.23,
       signalTag: 'remediation',
       flowDirection: 'bidirectional',
+    },
+    {
+      id: 'e-otel-kafka',
+      source: 'otel',
+      target: 'kafka',
+      color: '#69BFE0',
+      curveOffset: [0.35, 0.48, 0.62],
+      packetSpeed: 0.34,
+      signalTag: 'logs',
+      flowDirection: 'forward',
+      lineStyle: 'dotted',
+      kind: 'failover',
+      failoverFor: 'e-otel-vl',
     },
   ],
 }
