@@ -50,5 +50,5 @@ export function alertRouteEdge(sourceId: string, targetId: string): EdgeConfig {
 }
 
 export function nodeShowsAlert(node: NodeConfig, sourceId: string | null, targetId: string | null): boolean {
-  return Boolean(node.hasAlertRing) || node.id === sourceId || node.id === targetId
+  return node.id === sourceId || node.id === targetId
 }

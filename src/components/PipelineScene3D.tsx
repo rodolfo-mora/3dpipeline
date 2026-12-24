@@ -34,6 +34,14 @@ import {
 } from '../lib/constants'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
 import {
+  curveOffsetFromMidpoint,
+  edgeCurveGeometry,
+  sampleEdgeCurve,
+  setEdgeEnd,
+  settleEdgeEnd,
+  type EdgeHandle,
+} from '../lib/edgeGeometry'
+import {
   resolveNodeSpacing,
   spacingMarkTicks,
   type SpacingSegment,
@@ -174,6 +182,16 @@ interface LabelDragState {
   historyRecorded: boolean
 }
 
+interface EdgeDragState {
+  id: string
+  handle: EdgeHandle
+  plane: THREE.Plane
+  offset: THREE.Vector3
+  origin: EdgeConfig
+  moved: boolean
+  historyRecorded: boolean
+}
+
 function applyCamera(camera: THREE.PerspectiveCamera, orbit: OrbitState): void {
   const { theta, phi, radius, targetX, targetZ } = orbit
   camera.position.set(
@@ -276,6 +294,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const failedNodeIds = usePipelineStore((state) => state.failedNodeIds)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
   const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
+  const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
   const selectedSignal = usePipelineStore((state) => state.selectedSignal)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
@@ -310,6 +329,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const edgesRef = useRef(edges)
   const groupLabelsRef = useRef(groupLabels)
   const selectedNodeIdsRef = useRef(selectedNodeIds ?? [])
+  const selectedEdgeIdRef = useRef(selectedEdgeId)
   const selectedSignalRef = useRef(selectedSignal)
   const trafficModeRef = useRef(trafficMode)
   const alertActiveRef = useRef(alertActive)
@@ -334,6 +354,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   const setCameraViewRef = useRef(setCameraView)
   const draggingNodeRef = useRef(false)
   const draggingLabelRef = useRef(false)
+  const draggingEdgeRef = useRef(false)
 
   const rebuildRef = useRef<(() => void) | null>(null)
   const applyNodeSizeRef = useRef<(() => void) | null>(null)
@@ -345,11 +366,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     if (!draggingNodeRef.current) {
       nodesRef.current = nodes
     }
-    edgesRef.current = edges
+    if (!draggingEdgeRef.current) {
+      edgesRef.current = edges
+    }
     if (!draggingLabelRef.current) {
       groupLabelsRef.current = groupLabels
     }
     selectedNodeIdsRef.current = selectedNodeIds ?? []
+    selectedEdgeIdRef.current = selectedEdgeId
     selectedSignalRef.current = selectedSignal
     trafficModeRef.current = trafficMode
     alertActiveRef.current = alertActive
@@ -377,6 +401,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     edges,
     groupLabels,
     selectedNodeIds,
+    selectedEdgeId,
     selectedSignal,
     trafficMode,
     alertActive,
@@ -507,7 +532,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const edgesGroup = new THREE.Group()
     const packetsGroup = new THREE.Group()
     const spacingGuides = new THREE.Group()
-    scene.add(nodesGroup, edgesGroup, packetsGroup, spacingGuides)
+    const edgeHandles = new THREE.Group()
+    scene.add(nodesGroup, edgesGroup, packetsGroup, spacingGuides, edgeHandles)
 
     const nodeRuntimes: NodeRuntime[] = []
     const edgeRuntimes: EdgeRuntime[] = []
@@ -531,6 +557,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
     let nodeDrag: NodeDragState | null = null
     let labelDrag: LabelDragState | null = null
+    let edgeDrag: EdgeDragState | null = null
     let marquee: MarqueeState | null = null
     let selectionLocked = false
 
@@ -740,7 +767,6 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       edgeRuntimes.length = 0
       packetRuntimes.length = 0
 
-      const nodeMap = new Map(nodesRef.current.map((node) => [node.id, node]))
       const alertState = usePipelineStore.getState()
       const renderEdges =
         alertState.alertActive &&
@@ -751,14 +777,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           : edgesRef.current
 
       for (const edge of renderEdges) {
-        const source = nodeMap.get(edge.source)
-        const target = nodeMap.get(edge.target)
-        if (!source || !target) continue
+        const geometry = edgeCurveGeometry(edge, nodesRef.current)
+        if (!geometry) continue
 
-        const start = new THREE.Vector3(...source.position)
-        const end = new THREE.Vector3(...target.position)
-        const mid = start.clone().add(end).multiplyScalar(0.5)
-        mid.add(new THREE.Vector3(...edge.curveOffset))
+        const start = new THREE.Vector3(...geometry.start)
+        const end = new THREE.Vector3(...geometry.end)
+        const mid = new THREE.Vector3(...geometry.control)
         const curve = new THREE.QuadraticBezierCurve3(start, mid, end)
         const lineWidth = edgeLineWidth(edge)
         const edgeColor = hexColor(edge.color)
@@ -828,6 +852,44 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           const previous = previousPacketTs[index]
           if (previous !== undefined) packet.t = previous
         })
+      }
+    }
+
+    const handleMeshes: Record<EdgeHandle, THREE.Mesh> = {
+      source: new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x69bfe0, depthTest: false }),
+      ),
+      curve: new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xede6d9, depthTest: false }),
+      ),
+      target: new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0x69bfe0, depthTest: false }),
+      ),
+    }
+    for (const handle of Object.values(handleMeshes)) {
+      handle.renderOrder = 4
+      edgeHandles.add(handle)
+    }
+
+    const updateEdgeHandles = () => {
+      const embed = usePipelineStore.getState().embedMode
+      const edge = edgesRef.current.find((entry) => entry.id === selectedEdgeIdRef.current)
+      const geometry = edge ? edgeCurveGeometry(edge, nodesRef.current) : null
+      const visible = Boolean(!embed && geometry && !recordCanvasRef.current)
+      edgeHandles.visible = visible
+      if (!geometry || !edge) return
+      handleMeshes.source.position.set(...geometry.start)
+      handleMeshes.curve.position.set(...geometry.mid)
+      handleMeshes.target.position.set(...geometry.end)
+      const color = hexColor(edge.color)
+      if (handleMeshes.source.material instanceof THREE.MeshBasicMaterial) {
+        handleMeshes.source.material.color.copy(color)
+      }
+      if (handleMeshes.target.material instanceof THREE.MeshBasicMaterial) {
+        handleMeshes.target.material.color.copy(color)
       }
     }
 
@@ -1056,8 +1118,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
       for (const runtime of edgeRuntimes) {
         const matchesSignal = !signal || runtime.signalTag === signal
-        const selectedRelated =
-          !selected || selectedIds.includes(runtime.source) || selectedIds.includes(runtime.target)
+        const selectedEdgeId = selectedEdgeIdRef.current
+        const selectedRelated = selectedEdgeId
+          ? runtime.id === selectedEdgeId
+          : !selected || selectedIds.includes(runtime.source) || selectedIds.includes(runtime.target)
         const dimmed = !matchesSignal || !selectedRelated
         const material = runtime.mesh.material
         if (material instanceof THREE.MeshStandardMaterial) {
@@ -1067,13 +1131,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
       for (const packet of packetRuntimes) {
         const matchesSignal = !signal || packet.signalTag === signal
-        const selectedRelated =
-          !selected ||
-          edgesRef.current.some(
-            (edge) =>
-              edge.id === packet.edgeId &&
-              (selectedIds.includes(edge.source) || selectedIds.includes(edge.target)),
-          )
+        const selectedEdgeId = selectedEdgeIdRef.current
+        const selectedRelated = selectedEdgeId
+          ? packet.edgeId === selectedEdgeId
+          : !selected ||
+            edgesRef.current.some(
+              (edge) =>
+                edge.id === packet.edgeId &&
+                (selectedIds.includes(edge.source) || selectedIds.includes(edge.target)),
+            )
         const visible = matchesSignal && selectedRelated
         packet.mesh.visible = visible
         if (!visible) continue
@@ -1092,6 +1158,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
 
       updateLabels()
+      updateEdgeHandles()
       renderer.render(scene, camera)
       paintRecordFrameRef.current?.()
     }
@@ -1251,6 +1318,107 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       return { nodeId, point: hit.point.clone() }
     }
 
+    const projectPoint = (point: Vec3) => {
+      const rect = canvas.getBoundingClientRect()
+      projected.set(point[0], point[1], point[2])
+      projected.project(camera)
+      return {
+        x: rect.left + (projected.x * 0.5 + 0.5) * rect.width,
+        y: rect.top + (-projected.y * 0.5 + 0.5) * rect.height,
+        behind: projected.z > 1,
+      }
+    }
+
+    const screenDistanceTo = (clientX: number, clientY: number, point: Vec3) => {
+      const screen = projectPoint(point)
+      if (screen.behind) return Number.POSITIVE_INFINITY
+      return Math.hypot(clientX - screen.x, clientY - screen.y)
+    }
+
+    const pickEdgeHandle = (clientX: number, clientY: number, edge: EdgeConfig): EdgeHandle | null => {
+      const geometry = edgeCurveGeometry(edge, nodesRef.current)
+      if (!geometry) return null
+      if (screenDistanceTo(clientX, clientY, geometry.mid) <= 14) return 'curve'
+      if (screenDistanceTo(clientX, clientY, geometry.start) <= 13) return 'source'
+      if (screenDistanceTo(clientX, clientY, geometry.end) <= 13) return 'target'
+      return null
+    }
+
+    const pickEdge = (clientX: number, clientY: number): EdgeConfig | null => {
+      let best: EdgeConfig | null = null
+      let bestDistance = 12
+      for (const edge of [...edgesRef.current].reverse()) {
+        const geometry = edgeCurveGeometry(edge, nodesRef.current)
+        if (!geometry) continue
+        for (const point of sampleEdgeCurve(geometry.start, geometry.control, geometry.end)) {
+          const distance = screenDistanceTo(clientX, clientY, point)
+          if (distance < bestDistance) {
+            best = edge
+            bestDistance = distance
+          }
+        }
+      }
+      return best
+    }
+
+    const beginEdgeDrag = (edge: EdgeConfig, handle: EdgeHandle, clientX: number, clientY: number) => {
+      const geometry = edgeCurveGeometry(edge, nodesRef.current)
+      if (!geometry) return false
+      const anchorPoint = handle === 'curve' ? geometry.mid : handle === 'source' ? geometry.start : geometry.end
+      const anchor = new THREE.Vector3(...anchorPoint)
+      const normal = new THREE.Vector3()
+      camera.getWorldDirection(normal)
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, anchor)
+      setPointerFromEvent(clientX, clientY)
+      const hit = new THREE.Vector3()
+      const grabbed = raycaster.ray.intersectPlane(plane, hit) ? hit : anchor
+      edgeDrag = {
+        id: edge.id,
+        handle,
+        plane,
+        offset: anchor.clone().sub(grabbed),
+        origin: structuredClone(edge),
+        moved: false,
+        historyRecorded: false,
+      }
+      nodeDrag = null
+      labelDrag = null
+      draggingNodeRef.current = false
+      draggingLabelRef.current = false
+      draggingEdgeRef.current = true
+      orbit.dragging = false
+      canvas.style.cursor = 'grabbing'
+      usePipelineStore.getState().selectEdge(edge.id)
+      setEditModeRef.current(true)
+      return true
+    }
+
+    const applyDraggedEdge = (clientX: number, clientY: number) => {
+      const drag = edgeDrag
+      if (!drag) return
+      const geometry = edgeCurveGeometry(drag.origin, nodesRef.current)
+      if (!geometry) return
+      setPointerFromEvent(clientX, clientY)
+      const intersection = new THREE.Vector3()
+      if (!raycaster.ray.intersectPlane(drag.plane, intersection)) return
+      const nextPoint = intersection.add(drag.offset)
+      let next = structuredClone(drag.origin)
+      if (drag.handle === 'curve') {
+        next = {
+          ...next,
+          curveOffset: curveOffsetFromMidpoint(geometry.start, geometry.end, [
+            nextPoint.x,
+            nextPoint.y,
+            nextPoint.z,
+          ]),
+        }
+      } else {
+        next = setEdgeEnd(next, drag.handle, null, [nextPoint.x, nextPoint.y, nextPoint.z])
+      }
+      edgesRef.current = edgesRef.current.map((edge) => (edge.id === drag.id ? next : edge))
+      rebuildEdges()
+    }
+
     const pickLabel = (clientX: number, clientY: number) => {
       const labels = [...overlay.querySelectorAll<HTMLElement>('[data-group-label-id]')].reverse()
       for (const label of labels) {
@@ -1277,7 +1445,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (additive) toggleNodeSelectionRef.current(picked.nodeId)
         else selectNodeRef.current(picked.nodeId)
         setEditModeRef.current(true)
-      } else if (!additive) {
+        return
+      }
+      const pickedEdge = pickEdge(clientX, clientY)
+      if (pickedEdge) {
+        usePipelineStore.getState().selectEdge(pickedEdge.id)
+        setEditModeRef.current(true)
+        return
+      }
+      if (!additive) {
         selectNodeRef.current(null)
       }
     }
@@ -1301,12 +1477,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const next = intersection.add(drag.offset)
       const anchorStart = drag.origins[drag.anchorId]
       if (!anchorStart) return
-      const delta: Vec3 = [next.x - anchorStart[0], next.y - anchorStart[1], next.z - anchorStart[2]]
+      const state = usePipelineStore.getState()
+      const lockZ = state.lockZAxis === true
+      const delta: Vec3 = [next.x - anchorStart[0], next.y - anchorStart[1], lockZ ? 0 : next.z - anchorStart[2]]
       const anchorFree = clampNodePosition(
         [anchorStart[0] + delta[0], anchorStart[1] + delta[1], anchorStart[2] + delta[2]],
         nodeSizeRef.current,
       )
-      const state = usePipelineStore.getState()
       const guidesOn = state.spacingGuides !== false
       const spacing = guidesOn
         ? resolveNodeSpacing({
@@ -1327,12 +1504,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             return { x: snapped[0], z: snapped[2], segments: [] }
           })()
       const snapX = spacing.x - anchorFree[0]
-      const snapZ = spacing.z - anchorFree[2]
+      const snapZ = lockZ ? 0 : spacing.z - anchorFree[2]
       nodesRef.current = nodesRef.current.map((node) => {
         const origin = drag.origins[node.id]
         if (!origin) return node
         const position = clampNodePosition(
-          [origin[0] + delta[0] + snapX, origin[1] + delta[1], origin[2] + delta[2] + snapZ],
+          [origin[0] + delta[0] + snapX, origin[1] + delta[1], lockZ ? origin[2] : origin[2] + delta[2] + snapZ],
           nodeSizeRef.current,
         )
         const runtime = nodeRuntimes.find((entry) => entry.id === node.id)
@@ -1373,11 +1550,19 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (usePipelineStore.getState().embedMode) {
         nodeDrag = null
         labelDrag = null
+        edgeDrag = null
         draggingNodeRef.current = false
         draggingLabelRef.current = false
+        draggingEdgeRef.current = false
         usePipelineStore.getState().stopRegionAnimation()
         orbit.dragging = true
         canvas.style.cursor = 'grabbing'
+        return
+      }
+
+      const selectedEdge = edgesRef.current.find((entry) => entry.id === selectedEdgeIdRef.current)
+      const selectedHandle = selectedEdge ? pickEdgeHandle(event.clientX, event.clientY, selectedEdge) : null
+      if (selectedEdge && selectedHandle && beginEdgeDrag(selectedEdge, selectedHandle, event.clientX, event.clientY)) {
         return
       }
 
@@ -1404,6 +1589,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           draggingLabelRef.current = true
           orbit.dragging = false
           canvas.style.cursor = 'grabbing'
+          usePipelineStore.getState().selectEdge(null)
           setEditModeRef.current(true)
           return
         }
@@ -1440,9 +1626,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
             const node = nodesRef.current.find((entry) => entry.id === id)
             if (node) origins[id] = [...node.position]
           }
-          const normal = new THREE.Vector3()
-          camera.getWorldDirection(normal)
-          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, runtime.group.position)
+          const lockZ = usePipelineStore.getState().lockZAxis === true
+          const plane = new THREE.Plane()
+          if (lockZ) {
+            plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1), runtime.group.position)
+          } else {
+            const normal = new THREE.Vector3()
+            camera.getWorldDirection(normal)
+            plane.setFromNormalAndCoplanarPoint(normal, runtime.group.position)
+          }
           nodeDrag = {
             ids: dragIds,
             anchorId: picked.nodeId,
@@ -1459,6 +1651,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           setEditModeRef.current(true)
           return
         }
+      }
+
+      const pickedEdge = pickEdge(event.clientX, event.clientY)
+      if (pickedEdge) {
+        const handle = pickEdgeHandle(event.clientX, event.clientY, pickedEdge) ?? 'curve'
+        if (beginEdgeDrag(pickedEdge, handle, event.clientX, event.clientY)) return
       }
 
       nodeDrag = null
@@ -1489,6 +1687,23 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           marquee.moved = true
         }
         if (marquee.moved) drawMarquee(marquee)
+        return
+      }
+
+      if (edgeDrag) {
+        const dx = event.clientX - orbit.lastX
+        const dy = event.clientY - orbit.lastY
+        if (Math.hypot(dx, dy) > 3) {
+          edgeDrag.moved = true
+          orbit.moved = true
+          if (!edgeDrag.historyRecorded) {
+            checkpointHistoryRef.current()
+            edgeDrag.historyRecorded = true
+          }
+        }
+        orbit.lastX = event.clientX
+        orbit.lastY = event.clientY
+        if (edgeDrag.moved) applyDraggedEdge(event.clientX, event.clientY)
         return
       }
 
@@ -1528,7 +1743,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
       if (!orbit.dragging) {
         const hoveringLabel = pickLabel(event.clientX, event.clientY)
-        const hovering = hoveringLabel ? true : pickNode(event.clientX, event.clientY)
+        const selectedEdge = edgesRef.current.find((entry) => entry.id === selectedEdgeIdRef.current)
+        const hovering =
+          Boolean(hoveringLabel) ||
+          Boolean(pickNode(event.clientX, event.clientY)) ||
+          Boolean(pickEdge(event.clientX, event.clientY)) ||
+          Boolean(selectedEdge && pickEdgeHandle(event.clientX, event.clientY, selectedEdge))
         canvas.style.cursor = hovering ? 'grab' : 'default'
         return
       }
@@ -1566,6 +1786,30 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           ? [...(usePipelineStore.getState().selectedNodeIds ?? []), ...hits]
           : hits
         selectNodesRef.current(next)
+        return
+      }
+      if (edgeDrag) {
+        const dragged = edgeDrag
+        edgeDrag = null
+        draggingEdgeRef.current = false
+        canvas.style.cursor = 'grab'
+        const live = edgesRef.current.find((entry) => entry.id === dragged.id)
+        if (dragged.moved && live) {
+          const geometry = edgeCurveGeometry(live, nodesRef.current)
+          const settled =
+            dragged.handle === 'curve' || !geometry
+              ? live
+              : settleEdgeEnd(
+                  live,
+                  dragged.handle,
+                  dragged.handle === 'source' ? geometry.start : geometry.end,
+                  nodesRef.current,
+                )
+          usePipelineStore.getState().updateEdge(dragged.id, settled)
+        } else if (!dragged.moved) {
+          edgesRef.current = usePipelineStore.getState().edges
+          rebuildEdges()
+        }
         return
       }
       if (labelDrag) {
@@ -1714,7 +1958,23 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       clearGroup(nodesGroup)
       clearGroup(edgesGroup)
       clearGroup(packetsGroup)
-      scene.remove(floor, grid, regionGuides, regionCenterMarks, hemisphere, key, key.target, fill, rim, point, nodesGroup, edgesGroup, packetsGroup)
+      clearGroup(edgeHandles)
+      scene.remove(
+        floor,
+        grid,
+        regionGuides,
+        regionCenterMarks,
+        hemisphere,
+        key,
+        key.target,
+        fill,
+        rim,
+        point,
+        nodesGroup,
+        edgesGroup,
+        packetsGroup,
+        edgeHandles,
+      )
       floor.geometry.dispose()
       if (floor.material instanceof THREE.Material) floor.material.dispose()
       grid.geometry.dispose()
@@ -1738,7 +1998,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
   useEffect(() => {
     rebuildEdgesRef.current?.()
-  }, [trafficMode, alertActive, alertSourceId, alertTargetId, interruptedEdgeIds, failedNodeIds])
+  }, [trafficMode, alertActive, alertSourceId, alertTargetId, interruptedEdgeIds, failedNodeIds, selectedEdgeId])
 
   useEffect(() => {
     applyNodeSizeRef.current?.()

@@ -28,6 +28,14 @@ import {
 } from '../lib/spacingGuides'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
+import {
+  curveOffsetFromMidpoint,
+  edgeCurveGeometry,
+  sampleEdgeCurve,
+  setEdgeEnd,
+  settleEdgeEnd,
+  type EdgeHandle,
+} from '../lib/edgeGeometry'
 import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
 import {
   FAILED_NODE_COLOR,
@@ -51,6 +59,7 @@ import { isHexColor } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   DEFAULT_RESPONSE_COLOR,
+  type EdgeConfig,
   type ExportFormat,
   type ExportQuality,
   type GroupLabel,
@@ -96,6 +105,16 @@ interface LabelDrag {
   grabX: number
   grabZ: number
   origin: Vec3
+  moved: boolean
+  historyRecorded: boolean
+}
+
+interface EdgeDrag {
+  id: string
+  handle: EdgeHandle
+  grabX: number
+  grabZ: number
+  origin: EdgeConfig
   moved: boolean
   historyRecorded: boolean
 }
@@ -189,6 +208,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
   const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
+  const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
   const selectedSignal = usePipelineStore((state) => state.selectedSignal)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
@@ -206,6 +226,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const edgesRef = useRef(edges)
   const labelsRef = useRef(groupLabels)
   const selectedRef = useRef(selectedNodeIds)
+  const selectedEdgeRef = useRef(selectedEdgeId)
   const signalRef = useRef(selectedSignal)
   const trafficRef = useRef(trafficMode)
   const alertRef = useRef(alertActive)
@@ -221,6 +242,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const nodeSizeRef = useRef(clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE))
   const liveNodes = useRef<Record<string, Vec3>>({})
   const liveLabels = useRef<Record<string, Vec3>>({})
+  const liveEdges = useRef<Record<string, EdgeConfig>>({})
   const spacingGuides = useRef<SpacingSegment[]>([])
 
   useEffect(() => {
@@ -228,6 +250,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     edgesRef.current = edges
     labelsRef.current = groupLabels
     selectedRef.current = selectedNodeIds
+    selectedEdgeRef.current = selectedEdgeId
     signalRef.current = selectedSignal
     trafficRef.current = trafficMode
     alertRef.current = alertActive
@@ -246,6 +269,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     edges,
     groupLabels,
     selectedNodeIds,
+    selectedEdgeId,
     selectedSignal,
     trafficMode,
     alertActive,
@@ -291,6 +315,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     let packets: Packet2D[] = []
     let nodeDrag: NodeDrag | null = null
     let labelDrag: LabelDrag | null = null
+    let edgeDrag: EdgeDrag | null = null
     let marquee: Marquee | null = null
     let panning = false
     let panLastX = 0
@@ -300,6 +325,15 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const nodePosition = (node: NodeConfig): Vec3 => liveNodes.current[node.id] ?? node.position
     const labelPosition = (label: GroupLabel): Vec3 => liveLabels.current[label.id] ?? label.position
+    const currentEdges = (): EdgeConfig[] =>
+      edgesRef.current.map((edge) => liveEdges.current[edge.id] ?? edge)
+    const liveNodeMap = (): Record<string, Vec3> => {
+      const live: Record<string, Vec3> = { ...liveNodes.current }
+      for (const node of nodesRef.current) {
+        if (!live[node.id]) live[node.id] = node.position
+      }
+      return live
+    }
 
     const worldToScreen = (x: number, z: number) => ({
       x: width / 2 + (x - view.panX) * view.scale,
@@ -332,7 +366,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const fitView = () => {
       const current = nodesRef.current
-      if (current.length === 0) {
+      if (current.length === 0 && currentEdges().length === 0) {
         view.scale = 28
         view.panX = 0
         view.panZ = 0
@@ -355,6 +389,16 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         maxX = Math.max(maxX, position[0])
         minZ = Math.min(minZ, position[2])
         maxZ = Math.max(maxZ, position[2])
+      }
+      for (const edge of currentEdges()) {
+        const geometry = edgeCurveGeometry(edge, nodesRef.current, liveNodeMap())
+        if (!geometry) continue
+        for (const point of [geometry.start, geometry.end, geometry.mid]) {
+          minX = Math.min(minX, point[0])
+          maxX = Math.max(maxX, point[0])
+          minZ = Math.min(minZ, point[2])
+          maxZ = Math.max(maxZ, point[2])
+        }
       }
       const spanX = Math.max(4, maxX - minX + 3)
       const spanZ = Math.max(4, maxZ - minZ + 3)
@@ -501,7 +545,6 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       const signal = signalRef.current
       const selectedIds = selectedRef.current
       const selected = selectedIds.length > 0
-      const nodeMap = new Map(nodesRef.current.map((node) => [node.id, node]))
 
       const renderEdges =
         alertRef.current &&
@@ -511,21 +554,18 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
           ? [...edgesRef.current, alertRouteEdge(alertSourceRef.current, alertTargetRef.current)]
           : edgesRef.current
 
-      for (const edge of renderEdges) {
-        const source = nodeMap.get(edge.source)
-        const target = nodeMap.get(edge.target)
-        if (!source || !target) continue
-        const sourcePos = nodePosition(source)
-        const targetPos = nodePosition(target)
-        const start = worldToScreen(sourcePos[0], sourcePos[2])
-        const end = worldToScreen(targetPos[0], targetPos[2])
-        const control = worldToScreen(
-          (sourcePos[0] + targetPos[0]) / 2 + edge.curveOffset[0],
-          (sourcePos[2] + targetPos[2]) / 2 + edge.curveOffset[2],
-        )
+      for (const rawEdge of renderEdges) {
+        const edge = liveEdges.current[rawEdge.id] ?? rawEdge
+        const geometry = edgeCurveGeometry(edge, nodesRef.current, liveNodeMap())
+        if (!geometry) continue
+        const start = worldToScreen(geometry.start[0], geometry.start[2])
+        const end = worldToScreen(geometry.end[0], geometry.end[2])
+        const control = worldToScreen(geometry.control[0], geometry.control[2])
         const matchesSignal = !signal || edge.signalTag === signal
-        const selectedRelated =
-          !selected || selectedIds.includes(edge.source) || selectedIds.includes(edge.target)
+        const selectedEdgeId = selectedEdgeRef.current
+        const selectedRelated = selectedEdgeId
+          ? edge.id === selectedEdgeId
+          : !selected || selectedIds.includes(edge.source) || selectedIds.includes(edge.target)
         const interrupted = interruptedRef.current
         const failed = failedNodeIdsRef.current
         const flowingOpacity = edgeFlowOpacity(edge, interrupted, edgesRef.current, 0.9, nodesRef.current, failed)
@@ -546,27 +586,24 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       ctx.globalAlpha = 1
 
       for (const packet of packets) {
-        const edge =
+        const rawEdge =
           edgesRef.current.find((entry) => entry.id === packet.edgeId) ??
           (packet.edgeId === 'alert-route' && alertSourceRef.current && alertTargetRef.current
             ? alertRouteEdge(alertSourceRef.current, alertTargetRef.current)
             : undefined)
+        const edge = rawEdge ? (liveEdges.current[rawEdge.id] ?? rawEdge) : undefined
         if (!edge) continue
-        const source = nodeMap.get(edge.source)
-        const target = nodeMap.get(edge.target)
-        if (!source || !target) continue
+        const geometry = edgeCurveGeometry(edge, nodesRef.current, liveNodeMap())
+        if (!geometry) continue
         const matchesSignal = !signal || packet.signalTag === signal
-        const selectedRelated =
-          !selected || selectedIds.includes(edge.source) || selectedIds.includes(edge.target)
+        const selectedEdgeId = selectedEdgeRef.current
+        const selectedRelated = selectedEdgeId
+          ? edge.id === selectedEdgeId
+          : !selected || selectedIds.includes(edge.source) || selectedIds.includes(edge.target)
         if (!matchesSignal || !selectedRelated) continue
-        const sourcePos = nodePosition(source)
-        const targetPos = nodePosition(target)
-        const start = worldToScreen(sourcePos[0], sourcePos[2])
-        const end = worldToScreen(targetPos[0], targetPos[2])
-        const control = worldToScreen(
-          (sourcePos[0] + targetPos[0]) / 2 + edge.curveOffset[0],
-          (sourcePos[2] + targetPos[2]) / 2 + edge.curveOffset[2],
-        )
+        const start = worldToScreen(geometry.start[0], geometry.start[2])
+        const end = worldToScreen(geometry.end[0], geometry.end[2])
+        const control = worldToScreen(geometry.control[0], geometry.control[2])
         const point = quadPoint(start, control, end, packet.t)
         const radius = Math.max(2.4, packet.size * view.scale * 1.15)
         ctx.fillStyle = hexOr(packet.color, '#EDE6D9')
@@ -663,6 +700,28 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.fillText(label.text, point.x, point.y)
       }
 
+      const selectedEdge = currentEdges().find((edge) => edge.id === selectedEdgeRef.current)
+      if (selectedEdge && !usePipelineStore.getState().embedMode) {
+        const geometry = edgeCurveGeometry(selectedEdge, nodesRef.current, liveNodeMap())
+        if (geometry) {
+          const handles: { handle: EdgeHandle; point: Vec3; radius: number }[] = [
+            { handle: 'source', point: geometry.start, radius: 6 },
+            { handle: 'curve', point: geometry.mid, radius: 7 },
+            { handle: 'target', point: geometry.end, radius: 6 },
+          ]
+          for (const entry of handles) {
+            const screen = worldToScreen(entry.point[0], entry.point[2])
+            ctx.beginPath()
+            ctx.fillStyle = entry.handle === 'curve' ? '#EDE6D9' : hexOr(selectedEdge.color, '#69BFE0')
+            ctx.strokeStyle = '#071014'
+            ctx.lineWidth = 1.5
+            ctx.arc(screen.x, screen.y, entry.radius, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.stroke()
+          }
+        }
+      }
+
       const guides = spacingGuides.current
       if (guides.length > 0) {
         ctx.save()
@@ -739,6 +798,46 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         if ((x - point.x) ** 2 + (y - point.y) ** 2 <= (radius + 6) ** 2) return node.id
       }
       return null
+    }
+
+    const screenDistance = (clientX: number, clientY: number, point: Vec3) => {
+      const rect = canvas.getBoundingClientRect()
+      const screen = worldToScreen(point[0], point[2])
+      return Math.hypot(clientX - rect.left - screen.x, clientY - rect.top - screen.y)
+    }
+
+    const edgeGeometryOf = (edge: EdgeConfig) =>
+      edgeCurveGeometry(edge, nodesRef.current, liveNodeMap())
+
+    const pickEdgeHandle = (clientX: number, clientY: number, edge: EdgeConfig): EdgeHandle | null => {
+      const geometry = edgeGeometryOf(edge)
+      if (!geometry) return null
+      if (screenDistance(clientX, clientY, geometry.mid) <= 12) return 'curve'
+      if (screenDistance(clientX, clientY, geometry.start) <= 11) return 'source'
+      if (screenDistance(clientX, clientY, geometry.end) <= 11) return 'target'
+      return null
+    }
+
+    const pickEdge = (clientX: number, clientY: number): EdgeConfig | null => {
+      const rect = canvas.getBoundingClientRect()
+      const x = clientX - rect.left
+      const y = clientY - rect.top
+      let best: EdgeConfig | null = null
+      let bestDistance = 10
+      for (const edge of [...currentEdges()].reverse()) {
+        const geometry = edgeGeometryOf(edge)
+        if (!geometry) continue
+        const samples = sampleEdgeCurve(geometry.start, geometry.control, geometry.end)
+        for (const point of samples) {
+          const screen = worldToScreen(point[0], point[2])
+          const distance = Math.hypot(x - screen.x, y - screen.y)
+          if (distance < bestDistance) {
+            best = edge
+            bestDistance = distance
+          }
+        }
+      }
+      return best
     }
 
     const pickLabel = (clientX: number, clientY: number): string | null => {
@@ -819,6 +918,27 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
           moved: false,
           historyRecorded: false,
         }
+        usePipelineStore.getState().selectEdge(null)
+        usePipelineStore.getState().setEditMode(true)
+        canvas.style.cursor = 'grabbing'
+        return
+      }
+
+      const selectedEdge = currentEdges().find((edge) => edge.id === selectedEdgeRef.current)
+      const selectedHandle =
+        event.button === 0 && selectedEdge ? pickEdgeHandle(event.clientX, event.clientY, selectedEdge) : null
+      if (selectedEdge && selectedHandle) {
+        const grab = screenToWorld(event.clientX, event.clientY)
+        edgeDrag = {
+          id: selectedEdge.id,
+          handle: selectedHandle,
+          grabX: grab.x,
+          grabZ: grab.z,
+          origin: structuredClone(selectedEdge),
+          moved: false,
+          historyRecorded: false,
+        }
+        liveEdges.current[selectedEdge.id] = structuredClone(selectedEdge)
         usePipelineStore.getState().setEditMode(true)
         canvas.style.cursor = 'grabbing'
         return
@@ -861,6 +981,26 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         return
       }
 
+      const pickedEdge = event.button === 0 ? pickEdge(event.clientX, event.clientY) : null
+      if (pickedEdge) {
+        usePipelineStore.getState().selectEdge(pickedEdge.id)
+        usePipelineStore.getState().setEditMode(true)
+        const handle = pickEdgeHandle(event.clientX, event.clientY, pickedEdge) ?? 'curve'
+        const grab = screenToWorld(event.clientX, event.clientY)
+        edgeDrag = {
+          id: pickedEdge.id,
+          handle: pickEdgeHandle(event.clientX, event.clientY, pickedEdge) ? handle : 'curve',
+          grabX: grab.x,
+          grabZ: grab.z,
+          origin: structuredClone(pickedEdge),
+          moved: false,
+          historyRecorded: false,
+        }
+        liveEdges.current[pickedEdge.id] = structuredClone(pickedEdge)
+        canvas.style.cursor = 'grabbing'
+        return
+      }
+
       if (event.altKey || event.button === 2) {
         usePipelineStore.getState().stopRegionAnimation()
         panning = true
@@ -881,6 +1021,34 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     const onPointerMove = (event: PointerEvent) => {
+      if (edgeDrag) {
+        const grab = screenToWorld(event.clientX, event.clientY)
+        const geometry = edgeGeometryOf(edgeDrag.origin)
+        if (!geometry) return
+        let next = structuredClone(edgeDrag.origin)
+        if (edgeDrag.handle === 'curve') {
+          const midpoint: Vec3 = [
+            geometry.mid[0] + (grab.x - edgeDrag.grabX),
+            geometry.mid[1],
+            geometry.mid[2] + (grab.z - edgeDrag.grabZ),
+          ]
+          next = {
+            ...next,
+            curveOffset: curveOffsetFromMidpoint(geometry.start, geometry.end, midpoint),
+          }
+        } else {
+          const originPoint = edgeDrag.handle === 'source' ? geometry.start : geometry.end
+          const point: Vec3 = [
+            originPoint[0] + (grab.x - edgeDrag.grabX),
+            originPoint[1],
+            originPoint[2] + (grab.z - edgeDrag.grabZ),
+          ]
+          next = setEdgeEnd(next, edgeDrag.handle, null, point)
+        }
+        liveEdges.current[edgeDrag.id] = next
+        if (Math.hypot(grab.x - edgeDrag.grabX, grab.z - edgeDrag.grabZ) > 0.04) edgeDrag.moved = true
+        return
+      }
       if (labelDrag) {
         const grab = screenToWorld(event.clientX, event.clientY)
         const next = clampLabelPosition([
@@ -956,6 +1124,29 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     const onPointerUp = () => {
+      if (edgeDrag) {
+        if (edgeDrag.moved) {
+          const live = liveEdges.current[edgeDrag.id]
+          if (!edgeDrag.historyRecorded) usePipelineStore.getState().checkpointHistory()
+          if (live) {
+            const settled =
+              edgeDrag.handle === 'curve'
+                ? live
+                : settleEdgeEnd(
+                    live,
+                    edgeDrag.handle,
+                    edgeDrag.handle === 'source'
+                      ? (live.sourcePoint ?? edgeGeometryOf(live)?.start ?? [0, 0.2, 0])
+                      : (live.targetPoint ?? edgeGeometryOf(live)?.end ?? [0, 0.2, 0]),
+                    nodesRef.current,
+                    liveNodeMap(),
+                  )
+            usePipelineStore.getState().updateEdge(edgeDrag.id, settled)
+          }
+        }
+        delete liveEdges.current[edgeDrag.id]
+        edgeDrag = null
+      }
       if (labelDrag) {
         if (labelDrag.moved) {
           const position = liveLabels.current[labelDrag.id]

@@ -14,6 +14,7 @@ import {
   clampLabelDistance,
   clampNodeSize,
 } from '../lib/constants'
+import { CURVE_OFFSET_LIMIT, edgeDisplayName, edgeEndLabel, isFreeEdgeEnd, setEdgeEnd } from '../lib/edgeGeometry'
 import { failoverIsActive, isFailoverEdge, primaryEdges } from '../lib/failover'
 import {
   failoverNodeIsActive,
@@ -32,6 +33,7 @@ import { ExportPanel } from './ExportPanel'
 import type { PipelineSceneHandle } from './PipelineScene3D'
 import { RegionsControl } from './RegionsControl'
 import { SnapHeightControl } from './SnapHeightControl'
+import { TrafficControl } from './TrafficControl'
 import { TopologyPanel } from './TopologyPanel'
 import {
   COLOR_PALETTE,
@@ -264,6 +266,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const updateNode = usePipelineStore((state) => state.updateNode)
   const removeNode = usePipelineStore((state) => state.removeNode)
   const addEdge = usePipelineStore((state) => state.addEdge)
+  const addFreeEdge = usePipelineStore((state) => state.addFreeEdge)
   const updateEdge = usePipelineStore((state) => state.updateEdge)
   const removeEdge = usePipelineStore((state) => state.removeEdge)
   const interruptedEdgeIds = usePipelineStore((state) => state.interruptedEdgeIds)
@@ -301,9 +304,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const edgeLabel = (edgeId: string) => {
     const edge = edges.find((entry) => entry.id === edgeId)
     if (!edge) return edgeId
-    const source = nodes.find((node) => node.id === edge.source)?.label ?? edge.source
-    const target = nodes.find((node) => node.id === edge.target)?.label ?? edge.target
-    return `${source} → ${target}`
+    return edgeDisplayName(edge, nodes)
   }
   const [nodeType, setNodeType] = useState('VictoriaMetrics')
   const [quantity, setQuantity] = useState(1)
@@ -425,6 +426,14 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               onOpenChange={(open) => setSectionOpen('Animate', open)}
             >
               <AnimationControl />
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="Traffic"
+              open={sectionOpen('Traffic')}
+              onOpenChange={(open) => setSectionOpen('Traffic', open)}
+            >
+              <TrafficControl />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -906,11 +915,14 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Vectors</h2>
           </div>
-          <EdgeCreator nodes={nodes} onAdd={addEdge} />
+          <EdgeCreator nodes={nodes} onAdd={addEdge} onAddFree={addFreeEdge} />
+          <p className="mt-2 font-mono text-[10px] leading-4 text-[var(--theme-muted)]">
+            Click a vector on the canvas to select it. Drag the center handle to reshape it, or drag either end onto a node or the canvas.
+          </p>
           <div className="mt-2 space-y-1">
             {edges.map((edge) => {
-              const source = nodes.find((node) => node.id === edge.source)?.label ?? edge.source
-              const target = nodes.find((node) => node.id === edge.target)?.label ?? edge.target
+              const source = edgeEndLabel(edge, 'source', nodes)
+              const target = edgeEndLabel(edge, 'target', nodes)
               return (
                 <button
                   key={edge.id}
@@ -946,7 +958,34 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
             nodes={nodes}
             edges={edges}
             interrupted={interruptedEdgeIds.includes(selectedEdge.id)}
-            onChange={(patch) => updateEdge(selectedEdge.id, patch)}
+            onChange={(patch) => {
+              const nextSource = patch.source ?? selectedEdge.source
+              const nextTarget = patch.target ?? selectedEdge.target
+              if (patch.source !== undefined && patch.source !== selectedEdge.source) {
+                const point =
+                  selectedEdge.sourcePoint ??
+                  nodes.find((node) => node.id === selectedEdge.source)?.position ??
+                  [0, 0.2, 0]
+                updateEdge(
+                  selectedEdge.id,
+                  setEdgeEnd(selectedEdge, 'source', isFreeEdgeEnd(patch.source) ? null : patch.source, point),
+                )
+                return
+              }
+              if (patch.target !== undefined && patch.target !== selectedEdge.target) {
+                const point =
+                  selectedEdge.targetPoint ??
+                  nodes.find((node) => node.id === selectedEdge.target)?.position ??
+                  [2, 0.2, 0]
+                updateEdge(
+                  selectedEdge.id,
+                  setEdgeEnd(selectedEdge, 'target', isFreeEdgeEnd(patch.target) ? null : patch.target, point),
+                )
+                return
+              }
+              if (nextSource && nextTarget && nextSource === nextTarget) return
+              updateEdge(selectedEdge.id, patch)
+            }}
             onInterrupt={(interrupted) => setEdgeInterrupted(selectedEdge.id, interrupted)}
             onRemove={() => removeEdge(selectedEdge.id)}
           />
@@ -1072,7 +1111,7 @@ function NodeEditor({
           {failed ? 'Restore node' : 'Fail node'}
         </button>
       )}
-      <div className="grid grid-cols-2 gap-2">
+      <div>
         <label className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
           <input
             type="checkbox"
@@ -1080,14 +1119,6 @@ function NodeEditor({
             onChange={(event) => onChange({ hasPulseRing: event.target.checked })}
           />
           Pulse ring
-        </label>
-        <label className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
-          <input
-            type="checkbox"
-            checked={Boolean(node.hasAlertRing)}
-            onChange={(event) => onChange({ hasAlertRing: event.target.checked })}
-          />
-          Alert ring
         </label>
       </div>
       <div>
@@ -1106,9 +1137,11 @@ function NodeEditor({
 function EdgeCreator({
   nodes,
   onAdd,
+  onAddFree,
 }: {
   nodes: NodeConfig[]
   onAdd: (source: string, target: string) => void
+  onAddFree: () => void
 }) {
   const sourceId = nodes[0]?.id ?? ''
   const targetId = nodes[1]?.id ?? nodes[0]?.id ?? ''
@@ -1149,6 +1182,13 @@ function EdgeCreator({
       <button type="submit" className="rounded-md bg-[#10b981] px-2 font-mono text-[10px] font-semibold text-[#071014]">
         Link
       </button>
+      <button
+        type="button"
+        onClick={onAddFree}
+        className="col-span-3 rounded-md border border-[var(--theme-border)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
+      >
+        Free vector
+      </button>
     </form>
   )
 }
@@ -1171,11 +1211,7 @@ function EdgeEditor({
   onRemove: () => void
 }) {
   const watchOptions = primaryEdges(edges).filter((entry) => entry.id !== edge.id)
-  const edgeName = (entry: EdgeConfig) => {
-    const source = nodes.find((node) => node.id === entry.source)?.label ?? entry.source
-    const target = nodes.find((node) => node.id === entry.target)?.label ?? entry.target
-    return `${source} → ${target}`
-  }
+  const edgeName = (entry: EdgeConfig) => edgeDisplayName(entry, nodes)
 
   return (
     <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
@@ -1193,6 +1229,7 @@ function EdgeEditor({
             onChange={(event) => onChange({ source: event.target.value })}
             className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
           >
+            <option value="">Canvas</option>
             {nodes.map((node) => (
               <option key={node.id} value={node.id}>
                 {node.label}
@@ -1207,6 +1244,7 @@ function EdgeEditor({
             onChange={(event) => onChange({ target: event.target.value })}
             className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
           >
+            <option value="">Canvas</option>
             {nodes.map((node) => (
               <option key={node.id} value={node.id}>
                 {node.label}
@@ -1370,15 +1408,40 @@ function EdgeEditor({
           onChange={(packetSpeed) => onChange({ packetSpeed })}
         />
       </div>
+      {isFreeEdgeEnd(edge.source) && edge.sourcePoint ? (
+        <div>
+          <FieldLabel>Source point</FieldLabel>
+          <Vec3Editor
+            value={edge.sourcePoint}
+            min={-48}
+            max={48}
+            onChange={(sourcePoint) => onChange({ source: '', sourcePoint })}
+          />
+        </div>
+      ) : null}
+      {isFreeEdgeEnd(edge.target) && edge.targetPoint ? (
+        <div>
+          <FieldLabel>Target point</FieldLabel>
+          <Vec3Editor
+            value={edge.targetPoint}
+            min={-48}
+            max={48}
+            onChange={(targetPoint) => onChange({ target: '', targetPoint })}
+          />
+        </div>
+      ) : null}
       <div>
         <FieldLabel>Curve offset</FieldLabel>
         <Vec3Editor
           value={edge.curveOffset}
-          min={-6}
-          max={6}
+          min={-CURVE_OFFSET_LIMIT}
+          max={CURVE_OFFSET_LIMIT}
           onChange={(curveOffset) => onChange({ curveOffset })}
         />
       </div>
+      <p className="font-mono text-[10px] leading-4 text-[var(--theme-muted)]">
+        Drag the canvas handles to reshape this vector. An end can stay on a node or sit on the canvas.
+      </p>
     </section>
   )
 }

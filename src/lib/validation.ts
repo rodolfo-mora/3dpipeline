@@ -103,6 +103,8 @@ export function isEdgeConfig(value: unknown): value is EdgeConfig {
     typeof value.id === 'string' &&
     typeof value.source === 'string' &&
     typeof value.target === 'string' &&
+    (value.source ? value.sourcePoint === undefined || isVec3(value.sourcePoint) : isVec3(value.sourcePoint)) &&
+    (value.target ? value.targetPoint === undefined || isVec3(value.targetPoint) : isVec3(value.targetPoint)) &&
     isHexColor(value.color) &&
     (value.responseColor === undefined || isHexColor(value.responseColor)) &&
     isVec3(value.curveOffset) &&
@@ -188,6 +190,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (value.nodeSpin !== undefined && typeof value.nodeSpin !== 'boolean') return false
   if (value.snapToGrid !== undefined && typeof value.snapToGrid !== 'boolean') return false
   if (value.spacingGuides !== undefined && typeof value.spacingGuides !== 'boolean') return false
+  if (value.lockZAxis !== undefined && typeof value.lockZAxis !== 'boolean') return false
   if (
     value.selectedSignal !== undefined &&
     value.selectedSignal !== null &&
@@ -236,7 +239,15 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   }
 
   const ids = new Set(value.nodes.map((node) => node.id))
-  if (!value.edges.every((edge) => ids.has(edge.source) && ids.has(edge.target))) return false
+  if (
+    !value.edges.every(
+      (edge) =>
+        (edge.source ? ids.has(edge.source) : isVec3(edge.sourcePoint)) &&
+        (edge.target ? ids.has(edge.target) : isVec3(edge.targetPoint)),
+    )
+  ) {
+    return false
+  }
   if (value.groupLabels?.some((label) => label.nodeIds.some((id) => !ids.has(id)))) return false
   return true
 }
@@ -276,6 +287,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       nodeSpin: parsed.nodeSpin,
       snapToGrid: parsed.snapToGrid,
       spacingGuides: parsed.spacingGuides,
+      lockZAxis: parsed.lockZAxis,
       selectedSignal: parsed.selectedSignal,
       interruptedEdgeIds: parsed.interruptedEdgeIds,
       interruptEdgeId: parsed.interruptEdgeId,

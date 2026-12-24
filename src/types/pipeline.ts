@@ -101,6 +101,8 @@ export interface EdgeConfig {
   id: string
   source: string
   target: string
+  sourcePoint?: Vec3
+  targetPoint?: Vec3
   color: string
   responseColor?: string
   curveOffset: Vec3
@@ -153,6 +155,7 @@ export interface PipelineSnapshot {
   nodeSpin?: boolean
   snapToGrid?: boolean
   spacingGuides?: boolean
+  lockZAxis?: boolean
   selectedSignal?: string | null
   interruptedEdgeIds?: string[]
   interruptEdgeId?: string | null

@@ -66,6 +66,7 @@ import { applyNodeTypeQuantity } from '../lib/nodeQuantity'
 import { isEmbedPath } from '../lib/embed'
 import { DEFAULT_THEME } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
+import { detachNodeFromEdges, FREE_EDGE_END } from '../lib/edgeGeometry'
 import { normalizeEdges } from '../lib/links'
 import {
   isCameraView,
@@ -141,6 +142,7 @@ interface PipelineState {
   nodeSpin: boolean
   snapToGrid: boolean
   spacingGuides: boolean
+  lockZAxis: boolean
   selectedSignal: string | null
   interruptedEdgeIds: string[]
   interruptEdgeId: string | null
@@ -174,6 +176,7 @@ interface PipelineState {
   toggleNodeSpin: () => void
   toggleSnapToGrid: () => void
   toggleSpacingGuides: () => void
+  toggleLockZAxis: () => void
   setBackgroundColor: (color: string) => void
   setFloorColor: (color: string) => void
   setLabelColor: (color: string) => void
@@ -225,6 +228,7 @@ interface PipelineState {
   updateNode: (id: string, patch: Partial<NodeConfig>) => void
   removeNode: (id: string) => void
   addEdge: (source: string, target: string) => void
+  addFreeEdge: () => void
   updateEdge: (id: string, patch: Partial<EdgeConfig>) => void
   removeEdge: (id: string) => void
   undo: () => void
@@ -389,6 +393,7 @@ function sceneFromSnapshot(
     nodeSpin: boolean
     snapToGrid: boolean
     spacingGuides: boolean
+    lockZAxis: boolean
     selectedSignal: string | null
     interruptedEdgeIds: string[]
     interruptEdgeId: string | null
@@ -461,6 +466,7 @@ function sceneFromSnapshot(
     nodeSpin: snapshot.nodeSpin ?? current.nodeSpin,
     snapToGrid: snapshot.snapToGrid ?? current.snapToGrid,
     spacingGuides: snapshot.spacingGuides ?? current.spacingGuides,
+    lockZAxis: snapshot.lockZAxis ?? current.lockZAxis,
     selectedSignal: signalStillPresent ? selectedSignal : null,
     interruptedEdgeIds: pruneInterruptedEdgeIds(
       snapshot.interruptedEdgeIds === undefined ? current.interruptedEdgeIds : snapshot.interruptedEdgeIds,
@@ -627,6 +633,7 @@ export const usePipelineStore = create<PipelineState>()(
         nodeSpin: false,
         snapToGrid: false,
         spacingGuides: true,
+        lockZAxis: false,
         selectedSignal: null,
         interruptedEdgeIds: [],
         interruptEdgeId: resolveInterruptEdgeId(initial.edges, 'e-otel-vl'),
@@ -641,7 +648,7 @@ export const usePipelineStore = create<PipelineState>()(
         selectNode: (id) =>
           set({
             ...nodeSelection(id ? [id] : []),
-            selectedEdgeId: id ? null : get().selectedEdgeId,
+            selectedEdgeId: null,
           }),
         selectNodes: (ids) =>
           set({
@@ -716,6 +723,7 @@ export const usePipelineStore = create<PipelineState>()(
         toggleNodeSpin: () => set({ nodeSpin: !get().nodeSpin }),
         toggleSnapToGrid: () => set({ snapToGrid: !get().snapToGrid }),
         toggleSpacingGuides: () => set({ spacingGuides: !get().spacingGuides }),
+        toggleLockZAxis: () => set({ lockZAxis: !get().lockZAxis }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
         setFloorColor: (color) => set({ floorColor: color }),
         setLabelColor: (color) => set({ labelColor: color }),
@@ -1168,17 +1176,16 @@ export const usePipelineStore = create<PipelineState>()(
 
         removeNode: (id) => {
           pushHistory()
+          const removed = get().nodes.find((node) => node.id === id)
+          const nextNodes = get().nodes.filter((node) => node.id !== id)
+          const nextEdges = normalizeEdges(
+            removed ? detachNodeFromEdges(get().edges, removed) : get().edges.filter((edge) => edge.source !== id && edge.target !== id),
+          )
           set({
-            nodes: normalizeNodes(get().nodes.filter((node) => node.id !== id)),
-            edges: normalizeEdges(get().edges.filter((edge) => edge.source !== id && edge.target !== id)),
-            interruptedEdgeIds: pruneInterruptedEdgeIds(
-              get().interruptedEdgeIds,
-              get().edges.filter((edge) => edge.source !== id && edge.target !== id),
-            ),
-            interruptEdgeId: resolveInterruptEdgeId(
-              get().edges.filter((edge) => edge.source !== id && edge.target !== id),
-              get().interruptEdgeId,
-            ),
+            nodes: normalizeNodes(nextNodes),
+            edges: nextEdges,
+            interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, nextEdges),
+            interruptEdgeId: resolveInterruptEdgeId(nextEdges, get().interruptEdgeId),
             failedNodeIds: pruneFailedNodeIds(
               get().failedNodeIds,
               get().nodes.filter((node) => node.id !== id),
@@ -1233,10 +1240,38 @@ export const usePipelineStore = create<PipelineState>()(
           })
         },
 
+        addFreeEdge: () => {
+          pushHistory()
+          const origin = regionCenter(get().activeRegion)
+          const edge = normalizeEdges([
+            {
+              ...defaultEdge(FREE_EDGE_END, FREE_EDGE_END, '#69BFE0'),
+              sourcePoint: [origin.x - 2.2, 0.2, origin.z - 0.4],
+              targetPoint: [origin.x + 2.2, 0.2, origin.z + 0.8],
+              curveOffset: [0, 0.45, 0],
+            },
+          ])[0]
+          if (!edge) return
+          const edges = [...get().edges, edge]
+          set({
+            edges,
+            interruptEdgeId: resolveInterruptEdgeId(edges, get().interruptEdgeId),
+            selectedEdgeId: edge.id,
+            ...nodeSelection([]),
+            editMode: true,
+            presetId: 'custom',
+          })
+        },
+
         updateEdge: (id, patch) => {
-          const edges = normalizeEdges(
-            get().edges.map((edge) => (edge.id === id ? { ...edge, ...patch, id } : edge)),
-          )
+          const current = get().edges.find((edge) => edge.id === id)
+          if (!current) return
+          const next = { ...current, ...patch, id }
+          if (next.source && next.target && next.source === next.target) {
+            set({ toast: 'Choose two different nodes for a connection.' })
+            return
+          }
+          const edges = normalizeEdges(get().edges.map((edge) => (edge.id === id ? next : edge)))
           set({
             edges,
             interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, edges),
@@ -1328,6 +1363,7 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpin: false,
             snapToGrid: false,
             spacingGuides: true,
+            lockZAxis: false,
             editMode: false,
             toolbarVisible: true,
             toast: 'Restored Observability Pipeline preset.',
@@ -1372,6 +1408,7 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpin: false,
             snapToGrid: false,
             spacingGuides: true,
+            lockZAxis: false,
             editMode: get().editMode,
             toast: `Loaded ${preset.name}.`,
           })
@@ -1485,6 +1522,7 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpin: state.nodeSpin,
             snapToGrid: state.snapToGrid,
             spacingGuides: state.spacingGuides,
+            lockZAxis: state.lockZAxis,
             selectedSignal: state.selectedSignal,
             interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
             interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
@@ -1538,6 +1576,7 @@ export const usePipelineStore = create<PipelineState>()(
         nodeSpin: state.nodeSpin,
         snapToGrid: state.snapToGrid,
         spacingGuides: state.spacingGuides,
+        lockZAxis: state.lockZAxis,
         selectedSignal: state.selectedSignal,
         interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
         interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
@@ -1638,6 +1677,7 @@ export const usePipelineStore = create<PipelineState>()(
         const nodeSpin = readBoolean(persisted, 'nodeSpin') ?? current.nodeSpin
         const snapToGrid = readBoolean(persisted, 'snapToGrid') ?? current.snapToGrid
         const spacingGuides = readBoolean(persisted, 'spacingGuides') ?? current.spacingGuides
+        const lockZAxis = readBoolean(persisted, 'lockZAxis') ?? current.lockZAxis
         const selectedSignal = readSelectedSignal(persisted)
         const signalStillPresent =
           selectedSignal && topology.edges.some((edge) => edge.signalTag === selectedSignal)
@@ -1709,6 +1749,7 @@ export const usePipelineStore = create<PipelineState>()(
           nodeSpin,
           snapToGrid,
           spacingGuides,
+          lockZAxis,
           selectedSignal:
             selectedSignal === undefined ? current.selectedSignal : signalStillPresent ? selectedSignal : null,
           interruptedEdgeIds,
