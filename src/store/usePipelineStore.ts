@@ -45,7 +45,6 @@ import {
   defaultCameraView,
   regionAt,
   regionCenter,
-  snapNodeToGrid,
 } from '../lib/constants'
 import {
   DEFAULT_ANIMATION_DURATION,
@@ -141,6 +140,7 @@ interface PipelineState {
   autoRotate: boolean
   nodeSpin: boolean
   snapToGrid: boolean
+  spacingGuides: boolean
   selectedSignal: string | null
   interruptedEdgeIds: string[]
   interruptEdgeId: string | null
@@ -173,6 +173,7 @@ interface PipelineState {
   toggleAutoRotate: () => void
   toggleNodeSpin: () => void
   toggleSnapToGrid: () => void
+  toggleSpacingGuides: () => void
   setBackgroundColor: (color: string) => void
   setFloorColor: (color: string) => void
   setLabelColor: (color: string) => void
@@ -387,6 +388,7 @@ function sceneFromSnapshot(
     autoRotate: boolean
     nodeSpin: boolean
     snapToGrid: boolean
+    spacingGuides: boolean
     selectedSignal: string | null
     interruptedEdgeIds: string[]
     interruptEdgeId: string | null
@@ -458,6 +460,7 @@ function sceneFromSnapshot(
     autoRotate: snapshot.autoRotate ?? current.autoRotate,
     nodeSpin: snapshot.nodeSpin ?? current.nodeSpin,
     snapToGrid: snapshot.snapToGrid ?? current.snapToGrid,
+    spacingGuides: snapshot.spacingGuides ?? current.spacingGuides,
     selectedSignal: signalStillPresent ? selectedSignal : null,
     interruptedEdgeIds: pruneInterruptedEdgeIds(
       snapshot.interruptedEdgeIds === undefined ? current.interruptedEdgeIds : snapshot.interruptedEdgeIds,
@@ -623,6 +626,7 @@ export const usePipelineStore = create<PipelineState>()(
         autoRotate: false,
         nodeSpin: false,
         snapToGrid: false,
+        spacingGuides: true,
         selectedSignal: null,
         interruptedEdgeIds: [],
         interruptEdgeId: resolveInterruptEdgeId(initial.edges, 'e-otel-vl'),
@@ -711,6 +715,7 @@ export const usePipelineStore = create<PipelineState>()(
         toggleAutoRotate: () => set({ autoRotate: !get().autoRotate }),
         toggleNodeSpin: () => set({ nodeSpin: !get().nodeSpin }),
         toggleSnapToGrid: () => set({ snapToGrid: !get().snapToGrid }),
+        toggleSpacingGuides: () => set({ spacingGuides: !get().spacingGuides }),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
         setFloorColor: (color) => set({ floorColor: color }),
         setLabelColor: (color) => set({ labelColor: color }),
@@ -1097,12 +1102,8 @@ export const usePipelineStore = create<PipelineState>()(
 
         moveNodes: (updates) => {
           const nodeSize = get().nodeSize
-          const snapToGrid = get().snapToGrid
           const positions = new Map(
-            updates.map((update) => [
-              update.id,
-              snapNodeToGrid(clampNodePosition(update.position, nodeSize), snapToGrid),
-            ]),
+            updates.map((update) => [update.id, clampNodePosition(update.position, nodeSize)]),
           )
           set({
             nodes: get().nodes.map((node) => {
@@ -1326,6 +1327,7 @@ export const usePipelineStore = create<PipelineState>()(
             autoRotate: false,
             nodeSpin: false,
             snapToGrid: false,
+            spacingGuides: true,
             editMode: false,
             toolbarVisible: true,
             toast: 'Restored Observability Pipeline preset.',
@@ -1369,6 +1371,7 @@ export const usePipelineStore = create<PipelineState>()(
             autoRotate: false,
             nodeSpin: false,
             snapToGrid: false,
+            spacingGuides: true,
             editMode: get().editMode,
             toast: `Loaded ${preset.name}.`,
           })
@@ -1481,6 +1484,7 @@ export const usePipelineStore = create<PipelineState>()(
             autoRotate: state.autoRotate,
             nodeSpin: state.nodeSpin,
             snapToGrid: state.snapToGrid,
+            spacingGuides: state.spacingGuides,
             selectedSignal: state.selectedSignal,
             interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
             interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
@@ -1533,6 +1537,7 @@ export const usePipelineStore = create<PipelineState>()(
         autoRotate: state.autoRotate,
         nodeSpin: state.nodeSpin,
         snapToGrid: state.snapToGrid,
+        spacingGuides: state.spacingGuides,
         selectedSignal: state.selectedSignal,
         interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
         interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
@@ -1632,6 +1637,7 @@ export const usePipelineStore = create<PipelineState>()(
         const autoRotate = readBoolean(persisted, 'autoRotate') ?? current.autoRotate
         const nodeSpin = readBoolean(persisted, 'nodeSpin') ?? current.nodeSpin
         const snapToGrid = readBoolean(persisted, 'snapToGrid') ?? current.snapToGrid
+        const spacingGuides = readBoolean(persisted, 'spacingGuides') ?? current.spacingGuides
         const selectedSignal = readSelectedSignal(persisted)
         const signalStillPresent =
           selectedSignal && topology.edges.some((edge) => edge.signalTag === selectedSignal)
@@ -1702,6 +1708,7 @@ export const usePipelineStore = create<PipelineState>()(
           autoRotate,
           nodeSpin,
           snapToGrid,
+          spacingGuides,
           selectedSignal:
             selectedSignal === undefined ? current.selectedSignal : signalStillPresent ? selectedSignal : null,
           interruptedEdgeIds,

@@ -21,6 +21,11 @@ import {
   regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
+import {
+  resolveNodeSpacing,
+  spacingMarkTicks,
+  type SpacingSegment,
+} from '../lib/spacingGuides'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
@@ -216,6 +221,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
   const nodeSizeRef = useRef(clampNodeSize(nodeSize ?? DEFAULT_NODE_SIZE))
   const liveNodes = useRef<Record<string, Vec3>>({})
   const liveLabels = useRef<Record<string, Vec3>>({})
+  const spacingGuides = useRef<SpacingSegment[]>([])
 
   useEffect(() => {
     nodesRef.current = nodes
@@ -656,6 +662,29 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.textBaseline = 'middle'
         ctx.fillText(label.text, point.x, point.y)
       }
+
+      const guides = spacingGuides.current
+      if (guides.length > 0) {
+        ctx.save()
+        ctx.strokeStyle = '#ff5ec8'
+        ctx.lineWidth = 1.5
+        ctx.globalAlpha = 0.95
+        ctx.beginPath()
+        for (const segment of guides) {
+          const start = worldToScreen(segment.x1, segment.z1)
+          const end = worldToScreen(segment.x2, segment.z2)
+          ctx.moveTo(start.x, start.y)
+          ctx.lineTo(end.x, end.y)
+          for (const tick of spacingMarkTicks(segment)) {
+            const tickStart = worldToScreen(tick.x1, tick.z1)
+            const tickEnd = worldToScreen(tick.x2, tick.z2)
+            ctx.moveTo(tickStart.x, tickStart.y)
+            ctx.lineTo(tickEnd.x, tickEnd.y)
+          }
+        }
+        ctx.stroke()
+        ctx.restore()
+      }
     }
 
     const animate = (ts: number) => {
@@ -867,13 +896,43 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         const grab = screenToWorld(event.clientX, event.clientY)
         const dx = grab.x - nodeDrag.grabX
         const dz = grab.z - nodeDrag.grabZ
-        for (const id of nodeDrag.ids) {
-          const origin = nodeDrag.origins[id]
-          if (!origin) continue
-          liveNodes.current[id] = snapNodeToGrid(
-            clampNodePosition([origin[0] + dx, origin[1], origin[2] + dz], nodeSizeRef.current),
-            Boolean(usePipelineStore.getState().snapToGrid),
+        const anchorOrigin = nodeDrag.origins[nodeDrag.anchorId]
+        if (anchorOrigin) {
+          const anchorFree = clampNodePosition(
+            [anchorOrigin[0] + dx, anchorOrigin[1], anchorOrigin[2] + dz],
+            nodeSizeRef.current,
           )
+          const state = usePipelineStore.getState()
+          const guidesOn = state.spacingGuides !== false
+          const spacing = guidesOn
+            ? resolveNodeSpacing({
+                anchorId: nodeDrag.anchorId,
+                x: anchorFree[0],
+                z: anchorFree[2],
+                nodes: nodesRef.current.map((node) => {
+                  const live = liveNodes.current[node.id]
+                  const position = live ?? node.position
+                  return { id: node.id, x: position[0], z: position[2] }
+                }),
+                movingIds: nodeDrag.ids,
+                region: state.activeRegion,
+                snapGrid: Boolean(state.snapToGrid),
+              })
+            : (() => {
+                const snapped = snapNodeToGrid(anchorFree, Boolean(state.snapToGrid))
+                return { x: snapped[0], z: snapped[2], segments: [] }
+              })()
+          const snapX = spacing.x - anchorFree[0]
+          const snapZ = spacing.z - anchorFree[2]
+          for (const id of nodeDrag.ids) {
+            const origin = nodeDrag.origins[id]
+            if (!origin) continue
+            liveNodes.current[id] = clampNodePosition(
+              [origin[0] + dx + snapX, origin[1], origin[2] + dz + snapZ],
+              nodeSizeRef.current,
+            )
+          }
+          spacingGuides.current = spacing.segments
         }
         if (Math.hypot(dx, dz) > 0.04) nodeDrag.moved = true
         return
@@ -918,6 +977,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
         for (const id of nodeDrag.ids) delete liveNodes.current[id]
         nodeDrag = null
+        spacingGuides.current = []
       }
       if (marquee) {
         if (marquee.moved) {

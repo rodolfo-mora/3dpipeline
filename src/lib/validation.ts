@@ -187,6 +187,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (value.autoRotate !== undefined && typeof value.autoRotate !== 'boolean') return false
   if (value.nodeSpin !== undefined && typeof value.nodeSpin !== 'boolean') return false
   if (value.snapToGrid !== undefined && typeof value.snapToGrid !== 'boolean') return false
+  if (value.spacingGuides !== undefined && typeof value.spacingGuides !== 'boolean') return false
   if (
     value.selectedSignal !== undefined &&
     value.selectedSignal !== null &&
@@ -274,6 +275,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       autoRotate: parsed.autoRotate,
       nodeSpin: parsed.nodeSpin,
       snapToGrid: parsed.snapToGrid,
+      spacingGuides: parsed.spacingGuides,
       selectedSignal: parsed.selectedSignal,
       interruptedEdgeIds: parsed.interruptedEdgeIds,
       interruptEdgeId: parsed.interruptEdgeId,

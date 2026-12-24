@@ -152,6 +152,7 @@ export interface PipelineSnapshot {
   autoRotate?: boolean
   nodeSpin?: boolean
   snapToGrid?: boolean
+  spacingGuides?: boolean
   selectedSignal?: string | null
   interruptedEdgeIds?: string[]
   interruptEdgeId?: string | null

@@ -33,6 +33,11 @@ import {
   regionCenter,
 } from '../lib/constants'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
+import {
+  resolveNodeSpacing,
+  spacingMarkTicks,
+  type SpacingSegment,
+} from '../lib/spacingGuides'
 import { alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
 import {
@@ -202,6 +207,31 @@ function createRegionGuides(): THREE.LineSegments {
 }
 
 const REGION_CENTER_ARM = 1.8
+
+const SPACING_GUIDE_Y = GRID_Y + 0.045
+
+function createSpacingGuideLines(segments: SpacingSegment[]): THREE.LineSegments {
+  const points: number[] = []
+  const add = (segment: SpacingSegment) => {
+    points.push(segment.x1, SPACING_GUIDE_Y, segment.z1, segment.x2, SPACING_GUIDE_Y, segment.z2)
+  }
+  for (const segment of segments) {
+    add(segment)
+    for (const tick of spacingMarkTicks(segment)) add(tick)
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+  const material = new THREE.LineBasicMaterial({
+    color: 0xff5ec8,
+    transparent: true,
+    opacity: 0.95,
+    depthTest: false,
+  })
+  const lines = new THREE.LineSegments(geometry, material)
+  lines.renderOrder = 4
+  lines.frustumCulled = false
+  return lines
+}
 
 function createRegionCenterMarks(floor: string): THREE.LineSegments {
   const y = GRID_Y + 0.02
@@ -476,7 +506,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const nodesGroup = new THREE.Group()
     const edgesGroup = new THREE.Group()
     const packetsGroup = new THREE.Group()
-    scene.add(nodesGroup, edgesGroup, packetsGroup)
+    const spacingGuides = new THREE.Group()
+    scene.add(nodesGroup, edgesGroup, packetsGroup, spacingGuides)
 
     const nodeRuntimes: NodeRuntime[] = []
     const edgeRuntimes: EdgeRuntime[] = []
@@ -1251,6 +1282,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
     }
 
+    const clearSpacingGuides = () => {
+      clearGroup(spacingGuides)
+    }
+
+    const showSpacingGuides = (segments: SpacingSegment[]) => {
+      clearSpacingGuides()
+      if (segments.length === 0) return
+      spacingGuides.add(createSpacingGuideLines(segments))
+    }
+
     const applyDraggedNodePosition = (clientX: number, clientY: number) => {
       const drag = nodeDrag
       if (!drag) return
@@ -1261,20 +1302,44 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const anchorStart = drag.origins[drag.anchorId]
       if (!anchorStart) return
       const delta: Vec3 = [next.x - anchorStart[0], next.y - anchorStart[1], next.z - anchorStart[2]]
+      const anchorFree = clampNodePosition(
+        [anchorStart[0] + delta[0], anchorStart[1] + delta[1], anchorStart[2] + delta[2]],
+        nodeSizeRef.current,
+      )
+      const state = usePipelineStore.getState()
+      const guidesOn = state.spacingGuides !== false
+      const spacing = guidesOn
+        ? resolveNodeSpacing({
+            anchorId: drag.anchorId,
+            x: anchorFree[0],
+            z: anchorFree[2],
+            nodes: nodesRef.current.map((node) => ({
+              id: node.id,
+              x: node.position[0],
+              z: node.position[2],
+            })),
+            movingIds: drag.ids,
+            region: state.activeRegion,
+            snapGrid: Boolean(state.snapToGrid),
+          })
+        : (() => {
+            const snapped = snapNodeToGrid(anchorFree, Boolean(state.snapToGrid))
+            return { x: snapped[0], z: snapped[2], segments: [] }
+          })()
+      const snapX = spacing.x - anchorFree[0]
+      const snapZ = spacing.z - anchorFree[2]
       nodesRef.current = nodesRef.current.map((node) => {
         const origin = drag.origins[node.id]
         if (!origin) return node
-        const position = snapNodeToGrid(
-          clampNodePosition(
-            [origin[0] + delta[0], origin[1] + delta[1], origin[2] + delta[2]],
-            nodeSizeRef.current,
-          ),
-          Boolean(usePipelineStore.getState().snapToGrid),
+        const position = clampNodePosition(
+          [origin[0] + delta[0] + snapX, origin[1] + delta[1], origin[2] + delta[2] + snapZ],
+          nodeSizeRef.current,
         )
         const runtime = nodeRuntimes.find((entry) => entry.id === node.id)
         runtime?.group.position.set(position[0], position[1], position[2])
         return { ...node, position }
       })
+      showSpacingGuides(spacing.segments)
       rebuildEdges()
     }
 
@@ -1519,6 +1584,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         nodeDrag = null
         draggingNodeRef.current = false
         canvas.style.cursor = 'grab'
+        clearSpacingGuides()
         if (dragged.moved) {
           moveNodesRef.current(
             dragged.ids.flatMap((id) => {
