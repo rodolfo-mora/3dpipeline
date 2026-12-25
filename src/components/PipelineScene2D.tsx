@@ -32,7 +32,6 @@ import {
   curveOffsetFromMidpoint,
   edgeCurveGeometry,
   sampleEdgeCurve,
-  setEdgeEnd,
   settleEdgeEnd,
   type EdgeHandle,
 } from '../lib/edgeGeometry'
@@ -1043,7 +1042,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
             originPoint[1],
             originPoint[2] + (grab.z - edgeDrag.grabZ),
           ]
-          next = setEdgeEnd(next, edgeDrag.handle, null, point)
+          next = settleEdgeEnd(next, edgeDrag.handle, point, nodesRef.current, liveNodeMap(), 'floor')
         }
         liveEdges.current[edgeDrag.id] = next
         if (Math.hypot(grab.x - edgeDrag.grabX, grab.z - edgeDrag.grabZ) > 0.04) edgeDrag.moved = true
@@ -1140,6 +1139,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
                       : (live.targetPoint ?? edgeGeometryOf(live)?.end ?? [0, 0.2, 0]),
                     nodesRef.current,
                     liveNodeMap(),
+                    'floor',
                   )
             usePipelineStore.getState().updateEdge(edgeDrag.id, settled)
           }

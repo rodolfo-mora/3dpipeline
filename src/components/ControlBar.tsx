@@ -148,8 +148,8 @@ export function ControlBar() {
                 viewMode === '2d'
                   ? 'Z lock applies in the 3D view'
                   : lockZAxis === true
-                    ? 'Allow dragged nodes to move on Z'
-                    : 'Keep dragged nodes on their current Z in the 3D view'
+                    ? 'Allow dragged nodes and vector handles to move on Z'
+                    : 'Keep dragged nodes and vector handles on their current Z in the 3D view'
               }
               align="start"
             >

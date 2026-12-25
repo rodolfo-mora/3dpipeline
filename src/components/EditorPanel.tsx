@@ -917,7 +917,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
           </div>
           <EdgeCreator nodes={nodes} onAdd={addEdge} onAddFree={addFreeEdge} />
           <p className="mt-2 font-mono text-[10px] leading-4 text-[var(--theme-muted)]">
-            Click a vector on the canvas to select it. Drag the center handle to reshape it, or drag either end onto a node or the canvas.
+            Click a vector on the canvas to select it. Drag the center handle to reshape it, or drag either end onto a node or the canvas. An end snaps onto a node when it comes close.
           </p>
           <div className="mt-2 space-y-1">
             {edges.map((edge) => {
@@ -1440,7 +1440,7 @@ function EdgeEditor({
         />
       </div>
       <p className="font-mono text-[10px] leading-4 text-[var(--theme-muted)]">
-        Drag the canvas handles to reshape this vector. An end can stay on a node or sit on the canvas.
+        Drag the canvas handles to reshape this vector. An end snaps onto a nearby node, or it can sit on the canvas.
       </p>
     </section>
   )

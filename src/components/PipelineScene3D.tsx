@@ -37,7 +37,6 @@ import {
   curveOffsetFromMidpoint,
   edgeCurveGeometry,
   sampleEdgeCurve,
-  setEdgeEnd,
   settleEdgeEnd,
   type EdgeHandle,
 } from '../lib/edgeGeometry'
@@ -1366,9 +1365,15 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (!geometry) return false
       const anchorPoint = handle === 'curve' ? geometry.mid : handle === 'source' ? geometry.start : geometry.end
       const anchor = new THREE.Vector3(...anchorPoint)
-      const normal = new THREE.Vector3()
-      camera.getWorldDirection(normal)
-      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, anchor)
+      const lockZ = usePipelineStore.getState().lockZAxis === true
+      const plane = new THREE.Plane()
+      if (lockZ) {
+        plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1), anchor)
+      } else {
+        const normal = new THREE.Vector3()
+        camera.getWorldDirection(normal)
+        plane.setFromNormalAndCoplanarPoint(normal, anchor)
+      }
       setPointerFromEvent(clientX, clientY)
       const hit = new THREE.Vector3()
       const grabbed = raycaster.ray.intersectPlane(plane, hit) ? hit : anchor
@@ -1402,18 +1407,18 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const intersection = new THREE.Vector3()
       if (!raycaster.ray.intersectPlane(drag.plane, intersection)) return
       const nextPoint = intersection.add(drag.offset)
+      const lockZ = usePipelineStore.getState().lockZAxis === true
+      const lockedZ =
+        drag.handle === 'curve' ? geometry.mid[2] : drag.handle === 'source' ? geometry.start[2] : geometry.end[2]
+      const point: [number, number, number] = [nextPoint.x, nextPoint.y, lockZ ? lockedZ : nextPoint.z]
       let next = structuredClone(drag.origin)
       if (drag.handle === 'curve') {
         next = {
           ...next,
-          curveOffset: curveOffsetFromMidpoint(geometry.start, geometry.end, [
-            nextPoint.x,
-            nextPoint.y,
-            nextPoint.z,
-          ]),
+          curveOffset: curveOffsetFromMidpoint(geometry.start, geometry.end, point),
         }
       } else {
-        next = setEdgeEnd(next, drag.handle, null, [nextPoint.x, nextPoint.y, nextPoint.z])
+        next = settleEdgeEnd(next, drag.handle, point, nodesRef.current)
       }
       edgesRef.current = edgesRef.current.map((edge) => (edge.id === drag.id ? next : edge))
       rebuildEdges()

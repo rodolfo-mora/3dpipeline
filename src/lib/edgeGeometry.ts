@@ -6,6 +6,7 @@ export const EDGE_ATTACH_DISTANCE = 1.15
 export const CURVE_OFFSET_LIMIT = 16
 
 export type EdgeHandle = 'source' | 'curve' | 'target'
+export type AttachMetric = '3d' | 'floor'
 
 export function isFreeEdgeEnd(nodeId: string | undefined): boolean {
   return !nodeId
@@ -118,19 +119,27 @@ export function edgeDisplayName(edge: EdgeConfig, nodes: NodeConfig[]): string {
 export function nearestAttachNode(
   position: Vec3,
   nodes: NodeConfig[],
-  options: { excludeIds?: string[]; live?: Record<string, Vec3>; maxDistance?: number } = {},
+  options: {
+    excludeIds?: string[]
+    live?: Record<string, Vec3>
+    maxDistance?: number
+    metric?: AttachMetric
+  } = {},
 ): NodeConfig | null {
   const maxDistance = options.maxDistance ?? EDGE_ATTACH_DISTANCE
+  const floor = options.metric === 'floor'
   let best: NodeConfig | null = null
   let bestDistance = maxDistance
   for (const node of nodes) {
     if (options.excludeIds?.includes(node.id)) continue
     const nodePosition = options.live?.[node.id] ?? node.position
-    const distance = Math.hypot(
-      position[0] - nodePosition[0],
-      position[1] - nodePosition[1],
-      position[2] - nodePosition[2],
-    )
+    const distance = floor
+      ? Math.hypot(position[0] - nodePosition[0], position[2] - nodePosition[2])
+      : Math.hypot(
+          position[0] - nodePosition[0],
+          position[1] - nodePosition[1],
+          position[2] - nodePosition[2],
+        )
     if (distance <= bestDistance) {
       best = node
       bestDistance = distance
@@ -165,11 +174,13 @@ export function settleEdgeEnd(
   point: Vec3,
   nodes: NodeConfig[],
   live?: Record<string, Vec3>,
+  metric: AttachMetric = '3d',
 ): EdgeConfig {
   const otherId = end === 'source' ? edge.target : edge.source
   const attached = nearestAttachNode(point, nodes, {
     excludeIds: otherId ? [otherId] : [],
     live,
+    metric,
   })
   return setEdgeEnd(edge, end, attached?.id ?? null, point)
 }
