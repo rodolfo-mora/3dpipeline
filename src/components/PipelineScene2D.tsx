@@ -790,11 +790,29 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       const rect = canvas.getBoundingClientRect()
       const x = clientX - rect.left
       const y = clientY - rect.top
+      const labelSize = clampLabelFontSize(labelSizeRef.current)
+      const labelGap = 8 * labelDistanceRef.current
+      const subtitleSize = Math.max(7, labelSize - 1)
       for (const node of [...nodesRef.current].reverse()) {
         const position = nodePosition(node)
         const point = worldToScreen(position[0], position[2])
         const radius = NODE_RADIUS * view.scale * nodeSizeRef.current
-        if ((x - point.x) ** 2 + (y - point.y) ** 2 <= (radius + 6) ** 2) return node.id
+        if ((x - point.x) ** 2 + (y - point.y) ** 2 <= (radius + 8) ** 2) return node.id
+        ctx.font = `${labelSize}px "JetBrains Mono", ui-monospace, monospace`
+        const labelWidth = ctx.measureText(node.label).width
+        ctx.font = `${subtitleSize}px "JetBrains Mono", ui-monospace, monospace`
+        const subtitleWidth = ctx.measureText(node.subtitle).width
+        const textWidth = Math.max(labelWidth, subtitleWidth)
+        const labelTop = point.y + radius + labelGap
+        const labelBottom = labelTop + labelSize + 2 + subtitleSize
+        if (
+          x >= point.x - textWidth / 2 - 6 &&
+          x <= point.x + textWidth / 2 + 6 &&
+          y >= labelTop - 2 &&
+          y <= labelBottom + 4
+        ) {
+          return node.id
+        }
       }
       return null
     }
@@ -817,19 +835,35 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       return null
     }
 
+    const distanceToSegment = (
+      x: number,
+      y: number,
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+    ) => {
+      const dx = bx - ax
+      const dy = by - ay
+      const length = dx * dx + dy * dy
+      const t = length === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length))
+      return Math.hypot(x - (ax + t * dx), y - (ay + t * dy))
+    }
+
     const pickEdge = (clientX: number, clientY: number): EdgeConfig | null => {
       const rect = canvas.getBoundingClientRect()
       const x = clientX - rect.left
       const y = clientY - rect.top
       let best: EdgeConfig | null = null
-      let bestDistance = 10
+      let bestDistance = 14
       for (const edge of [...currentEdges()].reverse()) {
         const geometry = edgeGeometryOf(edge)
         if (!geometry) continue
-        const samples = sampleEdgeCurve(geometry.start, geometry.control, geometry.end)
-        for (const point of samples) {
-          const screen = worldToScreen(point[0], point[2])
-          const distance = Math.hypot(x - screen.x, y - screen.y)
+        const samples = sampleEdgeCurve(geometry.start, geometry.control, geometry.end, 32)
+        for (let index = 1; index < samples.length; index += 1) {
+          const start = worldToScreen(samples[index - 1][0], samples[index - 1][2])
+          const end = worldToScreen(samples[index][0], samples[index][2])
+          const distance = distanceToSegment(x, y, start.x, start.y, end.x, end.y)
           if (distance < bestDistance) {
             best = edge
             bestDistance = distance
@@ -894,7 +928,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button === 1) return
-      canvas.setPointerCapture(event.pointerId)
+      try {
+        canvas.setPointerCapture(event.pointerId)
+      } catch {
+        // Ignore capture failures from inactive pointers.
+      }
       if (usePipelineStore.getState().embedMode) {
         usePipelineStore.getState().stopRegionAnimation()
         panning = true

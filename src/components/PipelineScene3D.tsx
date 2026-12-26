@@ -1071,8 +1071,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
               : selectedIds.includes(runtime.id)
                 ? 0.22
                 : runtime.baseEmissive
-          bodyMaterial.transparent = dimmed
+          if (bodyMaterial.transparent !== dimmed) {
+            bodyMaterial.transparent = dimmed
+            bodyMaterial.needsUpdate = true
+          }
           bodyMaterial.opacity = bodyOpacity
+          bodyMaterial.depthWrite = !dimmed
           runtime.body.castShadow = !dimmed
           setNodeShaderTime(bodyMaterial, elapsed)
         }
@@ -1424,8 +1428,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       rebuildEdges()
     }
 
-    const pickLabel = (clientX: number, clientY: number) => {
-      const labels = [...overlay.querySelectorAll<HTMLElement>('[data-group-label-id]')].reverse()
+    const pickOverlayId = (clientX: number, clientY: number, selector: string, key: 'groupLabelId' | 'labelId') => {
+      const labels = [...overlay.querySelectorAll<HTMLElement>(selector)].reverse()
       for (const label of labels) {
         if (label.style.opacity === '0') continue
         const bounds = label.getBoundingClientRect()
@@ -1435,17 +1439,33 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           clientY >= bounds.top &&
           clientY <= bounds.bottom
         ) {
-          const id = label.dataset.groupLabelId
+          const id = label.dataset[key]
           if (id) return id
         }
       }
       return null
     }
 
+    const pickLabel = (clientX: number, clientY: number) =>
+      pickOverlayId(clientX, clientY, '[data-group-label-id]', 'groupLabelId')
+
+    const pickNodeLabel = (clientX: number, clientY: number) =>
+      pickOverlayId(clientX, clientY, '[data-label-id]', 'labelId')
+
+    const pickNodeAt = (clientX: number, clientY: number) => {
+      const picked = pickNode(clientX, clientY)
+      if (picked) return picked
+      const nodeId = pickNodeLabel(clientX, clientY)
+      if (!nodeId) return null
+      const runtime = nodeRuntimes.find((entry) => entry.id === nodeId)
+      if (!runtime) return null
+      return { nodeId, point: runtime.group.position.clone() }
+    }
+
     const additiveSelect = (event: PointerEvent) => event.shiftKey || event.metaKey || event.ctrlKey
 
     const hitTest = (clientX: number, clientY: number, additive: boolean) => {
-      const picked = pickNode(clientX, clientY)
+      const picked = pickNodeAt(clientX, clientY)
       if (picked) {
         if (additive) toggleNodeSelectionRef.current(picked.nodeId)
         else selectNodeRef.current(picked.nodeId)
@@ -1600,7 +1620,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
       }
 
-      const picked = pickNode(event.clientX, event.clientY)
+      const picked = pickNodeAt(event.clientX, event.clientY)
       if (picked) {
         const runtime = nodeRuntimes.find((entry) => entry.id === picked.nodeId)
         if (runtime) {
@@ -1751,7 +1771,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         const selectedEdge = edgesRef.current.find((entry) => entry.id === selectedEdgeIdRef.current)
         const hovering =
           Boolean(hoveringLabel) ||
-          Boolean(pickNode(event.clientX, event.clientY)) ||
+          Boolean(pickNodeAt(event.clientX, event.clientY)) ||
           Boolean(pickEdge(event.clientX, event.clientY)) ||
           Boolean(selectedEdge && pickEdgeHandle(event.clientX, event.clientY, selectedEdge))
         canvas.style.cursor = hovering ? 'grab' : 'default'

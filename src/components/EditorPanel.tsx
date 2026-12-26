@@ -25,7 +25,7 @@ import {
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { THEME_PRESETS } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
-import { MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfTypeInRegion, typeKey } from '../lib/nodeQuantity'
+import { BUILTIN_NODE_TYPES, MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfTypeInRegion, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { AnimationControl } from './AnimationControl'
 import { RandomInterruptControl } from './RandomInterruptControl'
@@ -321,14 +321,15 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
       seen.add(key)
       options.push(typeName)
     }
+    for (const typeName of BUILTIN_NODE_TYPES) {
+      const key = typeName.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      options.push(typeName)
+    }
     return options
   }, [nodes])
   const currentQuantity = nodesOfTypeInRegion(nodes, nodeType, activeRegion).length
-  const [seenRegion, setSeenRegion] = useState(activeRegion)
-  if (activeRegion !== seenRegion) {
-    setSeenRegion(activeRegion)
-    setQuantity(Math.max(1, currentQuantity))
-  }
   const selectedNodeKey = (selectedNodeIds ?? []).join('|')
   const selectionToken = selectedEdgeId ? `edge:${selectedEdgeId}` : selectedNodeKey ? `nodes:${selectedNodeKey}` : ''
   const [tab, setTab] = useState<EditorTab>(() => {
@@ -733,10 +734,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               <input
                 value={nodeType}
                 onChange={(event) => {
-                  const nextType = event.target.value
-                  setNodeType(nextType)
-                  const nextCount = nodesOfTypeInRegion(nodes, nextType, activeRegion).length
-                  if (nextCount > 0) setQuantity(nextCount)
+                  setNodeType(event.target.value)
                 }}
                 placeholder="VictoriaMetrics"
                 className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
@@ -749,7 +747,6 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
                   type="button"
                   onClick={() => {
                     setNodeType(typeName)
-                    setQuantity(Math.max(1, nodesOfTypeInRegion(nodes, typeName, activeRegion).length))
                   }}
                   className={`rounded-md border px-2 py-1 font-mono text-[10px] ${
                     typeKey(typeName) === typeKey(nodeType)
@@ -782,8 +779,8 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
             </div>
             <p className="font-mono text-[10px] text-[var(--theme-muted)]">
               {currentQuantity > 0
-                ? `${currentQuantity} ${nodeType.trim() || 'node'} currently in region ${activeRegion}.`
-                : 'Creates this many nodes of the chosen type.'}
+                ? `${currentQuantity} ${nodeType.trim() || 'node'} already in region ${activeRegion}. Create adds this many new ones.`
+                : 'Creates this many new nodes of the chosen type.'}
             </p>
           </form>
           <div className="space-y-1">

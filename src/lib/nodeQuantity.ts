@@ -8,6 +8,8 @@ export const MAX_NODE_QUANTITY = 16
 
 const CATALOG_NODES = [...OBSERVABILITY_PRESET.nodes, ...STARTER_PRESET.nodes]
 
+export const BUILTIN_NODE_TYPES = ['Kafka'] as const
+
 export function clampNodeQuantity(value: number): number {
   if (!Number.isFinite(value)) return MIN_NODE_QUANTITY
   return Math.min(MAX_NODE_QUANTITY, Math.max(MIN_NODE_QUANTITY, Math.round(value)))
@@ -56,8 +58,9 @@ function replicaPosition(base: Vec3, index: number): Vec3 {
 function templateForType(nodes: NodeConfig[], typeName: string): NodeConfig {
   const existing = nodesOfType(nodes, typeName)[0]
   if (existing) {
+    const { kind: _kind, failoverFor: _failoverFor, ...template } = structuredClone(existing)
     return {
-      ...structuredClone(existing),
+      ...template,
       nodeType: typeName,
       label: typeName,
     }
@@ -65,11 +68,13 @@ function templateForType(nodes: NodeConfig[], typeName: string): NodeConfig {
 
   const catalog = CATALOG_NODES.find((node) => typeKey(node.label) === typeKey(typeName))
   if (catalog) {
+    const { kind: _kind, failoverFor: _failoverFor, ...template } = structuredClone(catalog)
     return {
-      ...structuredClone(catalog),
+      ...template,
       id: createId('node'),
       nodeType: catalog.label,
       label: catalog.label,
+      shape: typeKey(catalog.label) === 'kafka' ? 'stream' : template.shape,
     }
   }
 
@@ -79,16 +84,20 @@ function templateForType(nodes: NodeConfig[], typeName: string): NodeConfig {
     label: typeName,
     subtitle: 'Custom service',
     color: '#69BFE0',
-    shape: 'box',
+    shape: typeKey(typeName) === 'kafka' ? 'stream' : 'box',
     position: [0, 0.2, 0],
   }
 }
 
-function edgeExists(edges: EdgeConfig[], source: string, target: string): boolean {
-  return edges.some(
-    (edge) =>
-      (edge.source === source && edge.target === target) || (edge.source === target && edge.target === source),
-  )
+function createPosition(
+  origin: { x: number; z: number },
+  templateY: number,
+  existing: NodeConfig[],
+  index: number,
+): Vec3 {
+  const anchor = existing[0]?.position ?? clampNodePosition([origin.x, templateY, origin.z])
+  if (existing.length === 0 && index === 0) return anchor
+  return replicaPosition(anchor, existing.length + index)
 }
 
 export function applyNodeTypeQuantity(
@@ -107,76 +116,25 @@ export function applyNodeTypeQuantity(
   const typed = nodesOfType(nodes, typeName)
   const current = nodesOfTypeInRegion(nodes, typeName, activeRegion)
   const template = templateForType(nodes, typeName)
-  const templateEdges = current[0]
-    ? edges.filter((edge) => edge.source === current[0].id || edge.target === current[0].id)
-    : []
 
-  let nextNodes = nodes.map((node) =>
+  const nextNodes = nodes.map((node) =>
     typed.some((member) => member.id === node.id) ? { ...node, nodeType: typeName } : node,
   )
-  let nextEdges = [...edges]
-
-  if (current.length === 0) {
-    const created: NodeConfig = {
-      ...template,
+  const created: NodeConfig[] = []
+  for (let index = 0; index < nextQuantity; index += 1) {
+    created.push({
+      ...structuredClone(template),
       id: createId('node'),
       nodeType: typeName,
       label: typeName,
-      position: clampNodePosition([origin.x, template.position[1], origin.z]),
-    }
-    nextNodes = [...nextNodes, created]
+      position: createPosition(origin, template.position[1], current, index),
+    })
   }
 
-  let members = nodesOfTypeInRegion(nextNodes, typeName, activeRegion)
-
-  if (members.length < nextQuantity) {
-    const anchor = members[0]
-    const created: NodeConfig[] = []
-    for (let index = members.length; index < nextQuantity; index += 1) {
-      created.push({
-        ...structuredClone(anchor),
-        id: createId('node'),
-        nodeType: typeName,
-        label: replicaLabel(typeName, index, nextQuantity),
-        position: replicaPosition(anchor.position, index),
-      })
-    }
-    nextNodes = [...nextNodes, ...created]
-    for (const replica of created) {
-      const clonedIds = new Map<string, string>()
-      const clonedEdges: EdgeConfig[] = []
-      for (const edge of templateEdges) {
-        const source = edge.source === anchor.id ? replica.id : edge.source
-        const target = edge.target === anchor.id ? replica.id : edge.target
-        if (source === target || edgeExists(nextEdges, source, target)) continue
-        const id = createId('edge')
-        clonedIds.set(edge.id, id)
-        clonedEdges.push({
-          ...structuredClone(edge),
-          id,
-          source,
-          target,
-        })
-      }
-      for (const edge of clonedEdges) {
-        nextEdges.push({
-          ...edge,
-          failoverFor: edge.failoverFor ? (clonedIds.get(edge.failoverFor) ?? edge.failoverFor) : edge.failoverFor,
-        })
-      }
-    }
-    members = nodesOfTypeInRegion(nextNodes, typeName, activeRegion)
-  }
-
-  if (members.length > nextQuantity) {
-    const removed = new Set(members.slice(nextQuantity).map((node) => node.id))
-    nextNodes = nextNodes.filter((node) => !removed.has(node.id))
-    nextEdges = nextEdges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target))
-  }
-
-  const allMembers = nodesOfType(nextNodes, typeName)
+  const withCreated = [...nextNodes, ...created]
+  const allMembers = nodesOfType(withCreated, typeName)
   const memberIds = new Set(allMembers.map((node) => node.id))
-  nextNodes = nextNodes.map((node) => {
+  const labeled = withCreated.map((node) => {
     if (!memberIds.has(node.id)) return node
     const index = allMembers.findIndex((member) => member.id === node.id)
     return {
@@ -186,5 +144,5 @@ export function applyNodeTypeQuantity(
     }
   })
 
-  return { nodes: nextNodes, edges: nextEdges, typeName, quantity: nextQuantity }
+  return { nodes: labeled, edges, typeName, quantity: nextQuantity }
 }

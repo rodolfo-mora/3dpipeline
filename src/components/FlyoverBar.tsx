@@ -1,4 +1,4 @@
-import { Pause, Play, Square } from 'lucide-react'
+import { Box, Pause, Play, Square } from 'lucide-react'
 import { REGION_IDS, clampRegion } from '../lib/constants'
 import { clampAnimationDuration } from '../lib/regionAnimation'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -11,11 +11,13 @@ export function FlyoverBar() {
   const activeRegion = clampRegion(usePipelineStore((state) => state.activeRegion))
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const nodeSpin = usePipelineStore((state) => state.nodeSpin)
+  const viewMode = usePipelineStore((state) => state.viewMode)
   const playRegionAnimation = usePipelineStore((state) => state.playRegionAnimation)
   const stopRegionAnimation = usePipelineStore((state) => state.stopRegionAnimation)
   const flyToRegion = usePipelineStore((state) => state.flyToRegion)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
   const toggleNodeSpin = usePipelineStore((state) => state.toggleNodeSpin)
+  const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
   const canPlay = animationStops.length >= 2
 
   return (
@@ -60,6 +62,19 @@ export function FlyoverBar() {
                   : `Region ${activeRegion}`}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={toggleViewMode}
+            title={viewMode === '2d' ? 'Return to the orbiting 3D scene' : 'Show the same topology as a flat 2D diagram'}
+            className={`inline-flex h-8 items-center justify-center gap-1 rounded-[5px] border px-2.5 font-mono text-[10px] ${
+              viewMode === '2d'
+                ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+            }`}
+          >
+            {viewMode === '2d' ? <Box size={11} /> : <Square size={11} />}
+            {viewMode === '2d' ? '3D view' : '2D view'}
+          </button>
           <button
             type="button"
             disabled={!animationPlaying && !canPlay}

@@ -1020,7 +1020,7 @@ export const usePipelineStore = create<PipelineState>()(
             selectedEdgeId: null,
             editMode: true,
             presetId: 'custom',
-            toast: `${result.typeName} × ${result.quantity}`,
+            toast: `Created ${result.quantity} ${result.typeName}`,
           })
         },
 

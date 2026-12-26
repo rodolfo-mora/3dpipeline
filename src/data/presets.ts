@@ -93,6 +93,7 @@ export const OBSERVABILITY_PRESET: PipelinePreset = {
     {
       id: 'kafka',
       label: 'Kafka',
+      nodeType: 'Kafka',
       subtitle: 'Streaming buffer',
       color: '#EDE6D9',
       shape: 'stream',
