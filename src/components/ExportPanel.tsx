@@ -2,6 +2,7 @@ import { Camera, Clapperboard, Download, FolderOpen, Image, RotateCcw, Square, V
 import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'react'
 import { animationDurationSeconds } from '../lib/regionAnimation'
 import { isRecordingAborted } from '../lib/sceneRecord'
+import { topologyToSvg } from '../lib/svgExport'
 import { parsePipelineJson } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import type { ExportFormat } from '../types/pipeline'
@@ -27,6 +28,11 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
   const resetToPreset = usePipelineStore((state) => state.resetToPreset)
   const importSnapshot = usePipelineStore((state) => state.importSnapshot)
   const exportSnapshot = usePipelineStore((state) => state.exportSnapshot)
+  const nodes = usePipelineStore((state) => state.nodes)
+  const edges = usePipelineStore((state) => state.edges)
+  const groupLabels = usePipelineStore((state) => state.groupLabels)
+  const backgroundColor = usePipelineStore((state) => state.backgroundColor)
+  const labelColor = usePipelineStore((state) => state.labelColor)
   const setToast = usePipelineStore((state) => state.setToast)
   const animationStops = usePipelineStore((state) => state.animationStops)
   const animationDuration = usePipelineStore((state) => state.animationDuration)
@@ -44,6 +50,18 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
     anchor.click()
     URL.revokeObjectURL(url)
     setToast('Exported pipeline-topology.json')
+  }
+
+  const exportSvg = () => {
+    const svg = topologyToSvg(nodes, edges, groupLabels, { backgroundColor, labelColor })
+    const blob = new Blob([svg], { type: 'image/svg+xml' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'pipeline-topology.svg'
+    anchor.click()
+    URL.revokeObjectURL(url)
+    setToast('Exported pipeline-topology.svg')
   }
 
   const onImport = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -181,6 +199,10 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
       >
         <Download size={12} />
         Export JSON
+      </button>
+      <button type="button" onClick={exportSvg} className={panelButton} title="Download a 2D SVG of the current topology">
+        <Download size={12} />
+        Export SVG
       </button>
       <button
         type="button"

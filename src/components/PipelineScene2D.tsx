@@ -44,6 +44,7 @@ import {
   nodeIsStandbyFailover,
 } from '../lib/nodeFailover'
 import { edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
+import { drawNodeIcon } from '../lib/nodeIcons'
 import { drawNodeSilhouette } from '../lib/nodeSilhouettes'
 import {
   exportCanvasPng,
@@ -203,6 +204,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     | null
   >(null)
   const exportImageRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
+  const fitAllRef = useRef<(() => void) | null>(null)
+  const zoomToSelectionRef = useRef<(() => void) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const groupLabels = usePipelineStore((state) => state.groupLabels)
@@ -295,6 +298,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (!exportImage) return Promise.reject(new Error('2D canvas is not ready.'))
       return exportImage(quality)
     },
+    fitAll: () => fitAllRef.current?.(),
+    zoomToSelection: () => zoomToSelectionRef.current?.(),
   }))
 
   useEffect(() => {
@@ -405,6 +410,46 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       view.panZ = (minZ + maxZ) / 2
       view.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width / spanX, height / spanZ)))
       rememberViewOrigin()
+    }
+
+    const fitNodes = (framed: typeof nodesRef.current) => {
+      if (framed.length === 0) {
+        fitView()
+        return
+      }
+      let minX = Infinity
+      let maxX = -Infinity
+      let minZ = Infinity
+      let maxZ = -Infinity
+      for (const node of framed) {
+        const position = nodePosition(node)
+        minX = Math.min(minX, position[0])
+        maxX = Math.max(maxX, position[0])
+        minZ = Math.min(minZ, position[2])
+        maxZ = Math.max(maxZ, position[2])
+      }
+      const spanX = Math.max(4, maxX - minX + 3)
+      const spanZ = Math.max(4, maxZ - minZ + 3)
+      view.panX = (minX + maxX) / 2
+      view.panZ = (minZ + maxZ) / 2
+      view.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width / spanX, height / spanZ)))
+      rememberViewOrigin()
+    }
+    fitAllRef.current = () => fitView()
+    zoomToSelectionRef.current = () => {
+      const selectedIds = selectedRef.current ?? []
+      const selected = nodesRef.current.filter((node) => selectedIds.includes(node.id))
+      if (selected.length > 0) {
+        fitNodes(selected)
+        return
+      }
+      const edgeId = usePipelineStore.getState().selectedEdgeId
+      const edge = usePipelineStore.getState().edges.find((entry) => entry.id === edgeId)
+      if (edge) {
+        fitNodes(nodesRef.current.filter((node) => node.id === edge.source || node.id === edge.target))
+        return
+      }
+      fitView()
     }
 
     const rebuildPackets = () => {
@@ -651,6 +696,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
             : 'rgba(237,230,217,0.45)'
         ctx.lineWidth = selectedIds.includes(node.id) || lowContrast ? 2 : 1
         drawNodeSilhouette(ctx, node.shape, point.x, point.y, radius)
+        drawNodeIcon(ctx, node.icon, point.x, point.y, radius * 1.15, nodeLabelColor)
         if (failed) {
           ctx.globalAlpha = 0.9
           ctx.strokeStyle = FAILED_NODE_COLOR
@@ -1094,7 +1140,14 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
           labelDrag.origin[2] + (grab.z - labelDrag.grabZ),
         ])
         liveLabels.current[labelDrag.id] = next
-        if (Math.hypot(grab.x - labelDrag.grabX, grab.z - labelDrag.grabZ) > 0.04) labelDrag.moved = true
+        if (Math.hypot(grab.x - labelDrag.grabX, grab.z - labelDrag.grabZ) > 0.04) {
+          labelDrag.moved = true
+          if (!labelDrag.historyRecorded) {
+            usePipelineStore.getState().checkpointHistory()
+            labelDrag.historyRecorded = true
+          }
+          usePipelineStore.getState().moveGroupLabel(labelDrag.id, next)
+        }
         return
       }
       if (nodeDrag) {
@@ -1325,6 +1378,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       disposed = true
       recordSceneRef.current = null
       exportImageRef.current = null
+      fitAllRef.current = null
+      zoomToSelectionRef.current = null
       window.cancelAnimationFrame(frameId)
       observer.disconnect()
       unsubscribe()

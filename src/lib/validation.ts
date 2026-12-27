@@ -11,6 +11,7 @@ import {
   type PipelineSnapshot,
   type TrafficMode,
   type ExportQuality,
+  type IncidentStep,
   type RecordDuration,
   type ViewMode,
   type Vec3,
@@ -93,7 +94,9 @@ export function isNodeConfig(value: unknown): value is NodeConfig {
     (value.hasPulseRing === undefined || typeof value.hasPulseRing === 'boolean') &&
     (value.hasAlertRing === undefined || typeof value.hasAlertRing === 'boolean') &&
     (value.kind === undefined || isNodeKind(value.kind)) &&
-    (value.failoverFor === undefined || typeof value.failoverFor === 'string')
+    (value.failoverFor === undefined || typeof value.failoverFor === 'string') &&
+    (value.failoverForIds === undefined ||
+      (Array.isArray(value.failoverForIds) && value.failoverForIds.every((id) => typeof id === 'string')))
   )
 }
 
@@ -116,7 +119,26 @@ export function isEdgeConfig(value: unknown): value is EdgeConfig {
     (value.packetSize === undefined || isFiniteNumber(value.packetSize)) &&
     (value.packetShape === undefined || isPacketShape(value.packetShape)) &&
     (value.kind === undefined || isEdgeKind(value.kind)) &&
-    (value.failoverFor === undefined || typeof value.failoverFor === 'string')
+    (value.failoverFor === undefined || typeof value.failoverFor === 'string') &&
+    (value.failoverForIds === undefined ||
+      (Array.isArray(value.failoverForIds) && value.failoverForIds.every((id) => typeof id === 'string')))
+  )
+}
+
+function isIncidentStep(value: unknown): value is IncidentStep {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.id === 'string' &&
+    typeof value.label === 'string' &&
+    isFiniteNumber(value.holdSeconds) &&
+    isTrafficMode(value.trafficMode) &&
+    typeof value.alertActive === 'boolean' &&
+    (value.alertSourceId === null || typeof value.alertSourceId === 'string') &&
+    (value.alertTargetId === null || typeof value.alertTargetId === 'string') &&
+    Array.isArray(value.interruptedEdgeIds) &&
+    value.interruptedEdgeIds.every((id) => typeof id === 'string') &&
+    Array.isArray(value.failedNodeIds) &&
+    value.failedNodeIds.every((id) => typeof id === 'string')
   )
 }
 
@@ -222,6 +244,13 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   }
   if (value.randomFailures !== undefined && typeof value.randomFailures !== 'boolean') return false
   if (value.randomInterrupts !== undefined && typeof value.randomInterrupts !== 'boolean') return false
+  if (value.randomNodeFailures !== undefined && typeof value.randomNodeFailures !== 'boolean') return false
+  if (
+    value.incidentSteps !== undefined &&
+    (!Array.isArray(value.incidentSteps) || !value.incidentSteps.every(isIncidentStep))
+  ) {
+    return false
+  }
   if (
     value.failureIntervalMin !== undefined &&
     !(typeof value.failureIntervalMin === 'number' && Number.isFinite(value.failureIntervalMin))
@@ -295,8 +324,10 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       failNodeId: parsed.failNodeId,
       randomFailures: parsed.randomFailures,
       randomInterrupts: parsed.randomInterrupts ?? parsed.randomFailures,
+      randomNodeFailures: parsed.randomNodeFailures,
       failureIntervalMin: parsed.failureIntervalMin,
       failureIntervalMax: parsed.failureIntervalMax,
+      incidentSteps: parsed.incidentSteps,
     }
   }
 

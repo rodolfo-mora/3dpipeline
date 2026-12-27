@@ -9,7 +9,9 @@ export function RandomInterruptControl() {
   const randomInterrupts = usePipelineStore((state) => state.randomInterrupts)
   const failureIntervalMin = clampFailureInterval(usePipelineStore((state) => state.failureIntervalMin))
   const failureIntervalMax = clampFailureInterval(usePipelineStore((state) => state.failureIntervalMax))
+  const randomNodeFailures = usePipelineStore((state) => state.randomNodeFailures)
   const toggleRandomInterrupts = usePipelineStore((state) => state.toggleRandomInterrupts)
+  const toggleRandomNodeFailures = usePipelineStore((state) => state.toggleRandomNodeFailures)
   const setFailureIntervalMin = usePipelineStore((state) => state.setFailureIntervalMin)
   const setFailureIntervalMax = usePipelineStore((state) => state.setFailureIntervalMax)
 
@@ -17,7 +19,8 @@ export function RandomInterruptControl() {
     <div className="space-y-2">
       <p className="font-mono text-[10px] text-[var(--theme-muted)]">
         Random interrupts wait a random time in this range, stop a primary vector, then restore it on the next tick.
-        Vectors with a failover path are preferred.
+        Vectors with a failover path are preferred. Random node failures use the same range and fail one primary node
+        at a time.
       </p>
       <button
         type="button"
@@ -29,6 +32,17 @@ export function RandomInterruptControl() {
         }`}
       >
         {randomInterrupts ? 'Stop interrupts' : 'Random interrupts'}
+      </button>
+      <button
+        type="button"
+        onClick={toggleRandomNodeFailures}
+        className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
+          randomNodeFailures
+            ? 'border-[#F27570] text-[#F27570]'
+            : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+        }`}
+      >
+        {randomNodeFailures ? 'Stop node failures' : 'Random node failures'}
       </button>
       <div>
         <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">

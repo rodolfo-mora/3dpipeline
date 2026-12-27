@@ -1,9 +1,10 @@
-import { Activity, Box, ChevronUp, Grid3x3, Lock, PanelRight, Pause, Play, Ruler, Square } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Activity, Box, ChevronUp, Grid3x3, Lock, Maximize2, PanelRight, Pause, Play, Ruler, Scan, Square } from 'lucide-react'
+import type { ReactNode, RefObject } from 'react'
 import { useEpsCounter } from '../hooks/useEpsCounter'
 import { MAX_SPIN_SPEED, MIN_SPIN_SPEED } from '../lib/constants'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { Tooltip } from './Tooltip'
+import type { PipelineSceneHandle } from './PipelineScene3D'
 
 const idleButton =
   'inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] bg-transparent px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]'
@@ -17,7 +18,7 @@ function ToolbarGroup({ label, children }: { label: string; children: ReactNode 
   )
 }
 
-export function ControlBar() {
+export function ControlBar({ sceneRef }: { sceneRef: RefObject<PipelineSceneHandle | null> }) {
   const viewMode = usePipelineStore((state) => state.viewMode)
   const trafficMode = usePipelineStore((state) => state.trafficMode)
   const alertActive = usePipelineStore((state) => state.alertActive)
@@ -166,6 +167,18 @@ export function ControlBar() {
               >
                 <Lock size={12} />
                 {lockZAxis === true ? 'Unlock Z' : 'Lock Z'}
+              </button>
+            </Tooltip>
+            <Tooltip text="Frame every node in the current view" align="start">
+              <button type="button" onClick={() => sceneRef.current?.fitAll()} className={idleButton}>
+                <Maximize2 size={12} />
+                Fit all
+              </button>
+            </Tooltip>
+            <Tooltip text="Zoom to the selected nodes or vector" align="start">
+              <button type="button" onClick={() => sceneRef.current?.zoomToSelection()} className={idleButton}>
+                <Scan size={12} />
+                Zoom selection
               </button>
             </Tooltip>
             <Tooltip text="Hide the top toolbar and give the canvas more room" align="start">

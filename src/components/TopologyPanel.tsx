@@ -7,8 +7,13 @@ import {
   createSavedPipeline,
   deleteSavedPipeline,
   getSavedPipeline,
+  listPipelineVersions,
   listSavedPipelines,
+  restorePipelineVersion,
+  revokePipelineShare,
+  rotatePipelineShare,
   updateSavedPipeline,
+  type PipelineVersionSummary,
   type SavedPipelineSummary,
 } from '../lib/pipelineApi'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -32,6 +37,7 @@ export function TopologyPanel() {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
   const [sharingId, setSharingId] = useState<string | null>(null)
   const [shareDetails, setShareDetails] = useState<{ id: string; name: string; token: string } | null>(null)
+  const [versions, setVersions] = useState<PipelineVersionSummary[]>([])
   const name = draftName ?? savedPipelineName ?? ''
 
   const refreshSavedPipelines = async () => {
@@ -44,6 +50,21 @@ export function TopologyPanel() {
       setLoadingSaved(false)
     }
   }
+
+  useEffect(() => {
+    if (!savedPipelineId) return
+    let cancelled = false
+    void listPipelineVersions(savedPipelineId)
+      .then((next) => {
+        if (!cancelled) setVersions(next)
+      })
+      .catch(() => {
+        if (!cancelled) setVersions([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [savedPipelineId])
 
   useEffect(() => {
     let cancelled = false
@@ -89,6 +110,7 @@ export function TopologyPanel() {
         setSavedPipeline(saved.id, saved.name)
         setDraftName(null)
         await refreshSavedPipelines()
+        setVersions(await listPipelineVersions(saved.id))
         setToast(`Saved ${saved.name}.`)
         return
       }
@@ -96,6 +118,7 @@ export function TopologyPanel() {
       setSavedPipeline(saved.id, saved.name)
       setDraftName(null)
       await refreshSavedPipelines()
+      setVersions(await listPipelineVersions(saved.id))
       setToast(`Saved ${saved.name}.`)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save topology.'
@@ -239,6 +262,41 @@ export function TopologyPanel() {
               <Copy size={12} />
               Copy embed
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                void rotatePipelineShare(shareDetails.id)
+                  .then((saved) => {
+                    if (!saved.shareToken) throw new Error('Share rotate was invalid.')
+                    setShareDetails({ id: saved.id, name: saved.name, token: saved.shareToken })
+                    return refreshSavedPipelines()
+                  })
+                  .then(() => setToast('Share link rotated.'))
+                  .catch((error: unknown) => {
+                    setToast(error instanceof Error ? error.message : 'Could not rotate the share link.')
+                  })
+              }}
+              className={panelButton}
+            >
+              Rotate link
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void revokePipelineShare(shareDetails.id)
+                  .then(() => {
+                    setShareDetails(null)
+                    return refreshSavedPipelines()
+                  })
+                  .then(() => setToast('Share link revoked.'))
+                  .catch((error: unknown) => {
+                    setToast(error instanceof Error ? error.message : 'Could not revoke the share link.')
+                  })
+              }}
+              className={`${panelButton} border-[#F27570] text-[#F27570]`}
+            >
+              Revoke link
+            </button>
           </div>
         </div>
       )}
@@ -258,6 +316,45 @@ export function TopologyPanel() {
               Cancel
             </button>
           </div>
+        </div>
+      )}
+
+      {savedPipelineId && (
+        <div>
+          <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Versions</div>
+          {versions.length === 0 ? (
+            <p className="font-mono text-[10px] text-[var(--theme-muted)]">Save this topology to keep version history.</p>
+          ) : (
+            <ul className="max-h-32 space-y-1 overflow-auto">
+              {versions.map((version) => (
+                <li key={version.id} className="flex items-center justify-between gap-1.5 rounded-[5px] border border-[var(--theme-border)] px-2 py-1">
+                  <span className="truncate font-mono text-[10px] text-[var(--theme-text)]">
+                    {version.name} · {new Date(version.createdAt).toLocaleString()}
+                  </span>
+                  <button
+                    type="button"
+                    className={panelButton}
+                    onClick={() => {
+                      void restorePipelineVersion(savedPipelineId, version.id)
+                        .then((saved) => {
+                          loadSavedPipeline(saved.id, saved.name, saved.snapshot)
+                          return listPipelineVersions(saved.id)
+                        })
+                        .then((next) => {
+                          setVersions(next)
+                          setToast('Restored a saved version.')
+                        })
+                        .catch((error: unknown) => {
+                          setToast(error instanceof Error ? error.message : 'Could not restore that version.')
+                        })
+                    }}
+                  >
+                    Restore
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

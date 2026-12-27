@@ -95,6 +95,7 @@ export interface NodeConfig {
   hasAlertRing?: boolean
   kind?: NodeKind
   failoverFor?: string
+  failoverForIds?: string[]
 }
 
 export interface EdgeConfig {
@@ -115,6 +116,7 @@ export interface EdgeConfig {
   packetShape?: PacketShape
   kind?: EdgeKind
   failoverFor?: string
+  failoverForIds?: string[]
 }
 
 export interface GroupLabel {
@@ -124,6 +126,18 @@ export interface GroupLabel {
   position: Vec3
   color?: string
   fontSize?: number
+}
+
+export interface IncidentStep {
+  id: string
+  label: string
+  holdSeconds: number
+  trafficMode: TrafficMode
+  alertActive: boolean
+  alertSourceId: string | null
+  alertTargetId: string | null
+  interruptedEdgeIds: string[]
+  failedNodeIds: string[]
 }
 
 export interface PipelineSnapshot {
@@ -163,8 +177,10 @@ export interface PipelineSnapshot {
   failNodeId?: string | null
   randomFailures?: boolean
   randomInterrupts?: boolean
+  randomNodeFailures?: boolean
   failureIntervalMin?: number
   failureIntervalMax?: number
+  incidentSteps?: IncidentStep[]
 }
 
 export interface PipelinePreset {

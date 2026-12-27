@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdirSync, createReadStream, existsSync, statSync } from 'node:fs'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
@@ -7,6 +7,11 @@ const PORT = Number(process.env.PORT ?? 8787)
 const DATABASE_PATH = process.env.DATABASE_PATH ?? resolve('data/pipelines.db')
 const STATIC_DIR = process.env.STATIC_DIR ? resolve(process.env.STATIC_DIR) : null
 const MAX_BODY_BYTES = 1_000_000
+const PIPELINE_PASSWORD = process.env.PIPELINE_PASSWORD ?? 'pipeline'
+const SESSION_COOKIE = 'pipeline_session'
+const SESSION_MAX_AGE = 60 * 60 * 24 * 7
+const MAX_VERSIONS = 40
+const sessions = new Map()
 
 mkdirSync(dirname(DATABASE_PATH), { recursive: true })
 
@@ -26,6 +31,15 @@ if (!pipelineColumns.some((column) => column.name === 'share_token')) {
   db.exec('ALTER TABLE pipelines ADD COLUMN share_token TEXT')
 }
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS pipelines_share_token ON pipelines(share_token)')
+db.exec(`
+  CREATE TABLE IF NOT EXISTS pipeline_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pipeline_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )
+`)
 
 const listPipelines = db.prepare(
   'SELECT id, name, share_token AS shareToken, created_at AS createdAt, updated_at AS updatedAt FROM pipelines ORDER BY updated_at DESC',
@@ -44,6 +58,23 @@ const updatePipeline = db.prepare(
   'UPDATE pipelines SET name = ?, snapshot = ?, updated_at = ? WHERE id = ?',
 )
 const deletePipeline = db.prepare('DELETE FROM pipelines WHERE id = ?')
+const insertVersion = db.prepare(
+  'INSERT INTO pipeline_versions (pipeline_id, name, snapshot, created_at) VALUES (?, ?, ?, ?)',
+)
+const listVersions = db.prepare(
+  'SELECT id, name, created_at AS createdAt FROM pipeline_versions WHERE pipeline_id = ? ORDER BY id DESC',
+)
+const getVersion = db.prepare(
+  'SELECT id, pipeline_id AS pipelineId, name, snapshot, created_at AS createdAt FROM pipeline_versions WHERE id = ? AND pipeline_id = ?',
+)
+const pruneVersions = db.prepare(`
+  DELETE FROM pipeline_versions
+  WHERE pipeline_id = ?
+    AND id NOT IN (
+      SELECT id FROM pipeline_versions WHERE pipeline_id = ? ORDER BY id DESC LIMIT ${MAX_VERSIONS}
+    )
+`)
+const deleteVersions = db.prepare('DELETE FROM pipeline_versions WHERE pipeline_id = ?')
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -57,13 +88,67 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 }
 
-function sendJson(res, status, body) {
+function sendJson(res, status, body, extraHeaders = {}) {
   const payload = JSON.stringify(body)
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   })
   res.end(payload)
+}
+
+function parseCookies(header) {
+  const cookies = {}
+  if (!header) return cookies
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=')
+    if (index < 0) continue
+    const key = part.slice(0, index).trim()
+    const value = part.slice(index + 1).trim()
+    cookies[key] = decodeURIComponent(value)
+  }
+  return cookies
+}
+
+function passwordsMatch(input, expected) {
+  const left = Buffer.from(String(input))
+  const right = Buffer.from(String(expected))
+  if (left.length !== right.length) {
+    timingSafeEqual(Buffer.alloc(32), Buffer.alloc(32))
+    return false
+  }
+  return timingSafeEqual(left, right)
+}
+
+function sessionToken(req) {
+  return parseCookies(req.headers.cookie)[SESSION_COOKIE] ?? ''
+}
+
+function isAuthenticated(req) {
+  const token = sessionToken(req)
+  if (!token) return false
+  const expiresAt = sessions.get(token)
+  if (!expiresAt || expiresAt < Date.now()) {
+    sessions.delete(token)
+    return false
+  }
+  return true
+}
+
+function sessionCookie(token, maxAge = SESSION_MAX_AGE) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`
+}
+
+function saveVersion(id, name, snapshot, createdAt) {
+  insertVersion.run(id, name, typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot), createdAt)
+  pruneVersions.run(id, id)
+}
+
+function requireAuth(req, res) {
+  if (isAuthenticated(req)) return true
+  sendJson(res, 401, { error: 'Login required.' })
+  return false
 }
 
 function readBody(req) {
@@ -151,8 +236,27 @@ async function handleApi(req, res, url) {
     return
   }
 
-  if (req.method === 'GET' && url.pathname === '/api/pipelines') {
-    sendJson(res, 200, { pipelines: listPipelines.all().map(toPipelineSummary) })
+  if (req.method === 'GET' && url.pathname === '/api/session') {
+    sendJson(res, 200, { authenticated: isAuthenticated(req) })
+    return
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/login') {
+    const body = JSON.parse((await readBody(req)) || '{}')
+    if (!passwordsMatch(body.password ?? '', PIPELINE_PASSWORD)) {
+      sendJson(res, 401, { error: 'Password is incorrect.' })
+      return
+    }
+    const token = randomBytes(24).toString('base64url')
+    sessions.set(token, Date.now() + SESSION_MAX_AGE * 1000)
+    sendJson(res, 200, { authenticated: true }, { 'Set-Cookie': sessionCookie(token) })
+    return
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/logout') {
+    const token = sessionToken(req)
+    if (token) sessions.delete(token)
+    sendJson(res, 200, { authenticated: false }, { 'Set-Cookie': sessionCookie('', 0) })
     return
   }
 
@@ -168,17 +272,58 @@ async function handleApi(req, res, url) {
     return
   }
 
+  if (url.pathname.startsWith('/api/pipelines') && !requireAuth(req, res)) return
+
+  if (req.method === 'GET' && url.pathname === '/api/pipelines') {
+    sendJson(res, 200, { pipelines: listPipelines.all().map(toPipelineSummary) })
+    return
+  }
+
   const shareCreateMatch = url.pathname.match(/^\/api\/pipelines\/([^/]+)\/share$/)
-  if (req.method === 'POST' && shareCreateMatch) {
+  if (shareCreateMatch && (req.method === 'POST' || req.method === 'DELETE')) {
     const id = decodeURIComponent(shareCreateMatch[1])
     const existing = getPipeline.get(id)
     if (!existing) {
       sendJson(res, 404, { error: 'Pipeline not found.' })
       return
     }
-    if (!existing.shareToken) {
+    if (req.method === 'DELETE') {
+      setShareToken.run(null, id)
+      sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
+      return
+    }
+    const body = JSON.parse((await readBody(req)) || '{}')
+    if (body.rotate === true || !existing.shareToken) {
       setShareToken.run(uniqueShareToken(), id)
     }
+    sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
+    return
+  }
+
+  const versionsMatch = url.pathname.match(/^\/api\/pipelines\/([^/]+)\/versions$/)
+  if (req.method === 'GET' && versionsMatch) {
+    const id = decodeURIComponent(versionsMatch[1])
+    if (!getPipeline.get(id)) {
+      sendJson(res, 404, { error: 'Pipeline not found.' })
+      return
+    }
+    sendJson(res, 200, { versions: listVersions.all(id) })
+    return
+  }
+
+  const restoreMatch = url.pathname.match(/^\/api\/pipelines\/([^/]+)\/versions\/(\d+)\/restore$/)
+  if (req.method === 'POST' && restoreMatch) {
+    const id = decodeURIComponent(restoreMatch[1])
+    const versionId = Number(restoreMatch[2])
+    const existing = getPipeline.get(id)
+    const version = getVersion.get(versionId, id)
+    if (!existing || !version) {
+      sendJson(res, 404, { error: 'Pipeline version not found.' })
+      return
+    }
+    const now = new Date().toISOString()
+    updatePipeline.run(version.name, version.snapshot, now, id)
+    saveVersion(id, version.name, version.snapshot, now)
     sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
     return
   }
@@ -203,7 +348,9 @@ async function handleApi(req, res, url) {
     }
     const now = new Date().toISOString()
     const id = createId()
-    insertPipeline.run(id, body.name.trim(), JSON.stringify(body.snapshot), now, now)
+    const snapshot = JSON.stringify(body.snapshot)
+    insertPipeline.run(id, body.name.trim(), snapshot, now, now)
+    saveVersion(id, body.name.trim(), snapshot, now)
     sendJson(res, 201, toPipelineRecord(getPipeline.get(id)))
     return
   }
@@ -223,7 +370,9 @@ async function handleApi(req, res, url) {
       return
     }
     const now = new Date().toISOString()
-    updatePipeline.run(name.trim(), JSON.stringify(snapshot), now, id)
+    const encoded = JSON.stringify(snapshot)
+    updatePipeline.run(name.trim(), encoded, now, id)
+    saveVersion(id, name.trim(), encoded, now)
     sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
     return
   }
@@ -235,6 +384,7 @@ async function handleApi(req, res, url) {
       sendJson(res, 404, { error: 'Pipeline not found.' })
       return
     }
+    deleteVersions.run(id)
     sendJson(res, 200, { ok: true })
     return
   }

@@ -19,6 +19,16 @@ export interface SharedPipeline {
   snapshot: PipelineSnapshot
 }
 
+export interface PipelineVersionSummary {
+  id: number
+  name: string
+  createdAt: string
+}
+
+export interface SessionState {
+  authenticated: boolean
+}
+
 async function readJson(response: Response): Promise<unknown> {
   const payload: unknown = await response.json().catch(() => null)
   if (!response.ok) {
@@ -66,6 +76,33 @@ function isSharedPipeline(value: unknown): value is SharedPipeline {
   )
 }
 
+export async function getSession(): Promise<SessionState> {
+  const payload = await readJson(await fetch('/api/session'))
+  if (
+    typeof payload !== 'object' ||
+    payload === null ||
+    !('authenticated' in payload) ||
+    typeof payload.authenticated !== 'boolean'
+  ) {
+    throw new Error('Session state was invalid.')
+  }
+  return { authenticated: payload.authenticated }
+}
+
+export async function login(password: string): Promise<void> {
+  await readJson(
+    await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    }),
+  )
+}
+
+export async function logout(): Promise<void> {
+  await readJson(await fetch('/api/logout', { method: 'POST' }))
+}
+
 export async function listSavedPipelines(): Promise<SavedPipelineSummary[]> {
   const payload = await readJson(await fetch('/api/pipelines'))
   if (
@@ -101,6 +138,67 @@ export async function createPipelineShare(id: string): Promise<SavedPipeline> {
     throw new Error('Share link was invalid.')
   }
   return { ...payload, shareToken: payload.shareToken }
+}
+
+export async function revokePipelineShare(id: string): Promise<SavedPipeline> {
+  const payload = await readJson(
+    await fetch(`/api/pipelines/${encodeURIComponent(id)}/share`, {
+      method: 'DELETE',
+    }),
+  )
+  if (!isSavedPipeline(payload)) {
+    throw new Error('Share revoke was invalid.')
+  }
+  return { ...payload, shareToken: payload.shareToken ?? null }
+}
+
+export async function rotatePipelineShare(id: string): Promise<SavedPipeline> {
+  const payload = await readJson(
+    await fetch(`/api/pipelines/${encodeURIComponent(id)}/share`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rotate: true }),
+    }),
+  )
+  if (!isSavedPipeline(payload) || !payload.shareToken) {
+    throw new Error('Share rotate was invalid.')
+  }
+  return { ...payload, shareToken: payload.shareToken }
+}
+
+export async function listPipelineVersions(id: string): Promise<PipelineVersionSummary[]> {
+  const payload = await readJson(await fetch(`/api/pipelines/${encodeURIComponent(id)}/versions`))
+  if (
+    typeof payload !== 'object' ||
+    payload === null ||
+    !('versions' in payload) ||
+    !Array.isArray(payload.versions)
+  ) {
+    throw new Error('Pipeline versions were invalid.')
+  }
+  return payload.versions.filter(
+    (entry): entry is PipelineVersionSummary =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      'id' in entry &&
+      'name' in entry &&
+      'createdAt' in entry &&
+      typeof entry.id === 'number' &&
+      typeof entry.name === 'string' &&
+      typeof entry.createdAt === 'string',
+  )
+}
+
+export async function restorePipelineVersion(id: string, versionId: number): Promise<SavedPipeline> {
+  const payload = await readJson(
+    await fetch(`/api/pipelines/${encodeURIComponent(id)}/versions/${versionId}/restore`, {
+      method: 'POST',
+    }),
+  )
+  if (!isSavedPipeline(payload)) {
+    throw new Error('Restored pipeline was invalid.')
+  }
+  return { ...payload, shareToken: payload.shareToken ?? null }
 }
 
 export async function getSharedPipeline(token: string): Promise<SharedPipeline> {

@@ -7,12 +7,16 @@ import {
   pruneInterruptedEdgeIds,
   resolveInterruptEdgeId,
 } from '../lib/failover'
+import { copySelection, pasteClipboard, type TopologyClipboard } from '../lib/clipboard'
+import { alignNodes, distributeNodes, nudgeNodes, type AlignMode, type FloorAxis } from '../lib/layout'
+import { captureIncidentStep, normalizeIncidentSteps } from '../lib/incidents'
 import {
   DEFAULT_FAILURE_INTERVAL_MAX,
   DEFAULT_FAILURE_INTERVAL_MIN,
   defaultFailNodeId,
   normalizeFailureIntervalRange,
   normalizeNodes,
+  pickRandomFailureTarget,
   pruneFailedNodeIds,
   resolveFailNodeId,
 } from '../lib/nodeFailover'
@@ -81,6 +85,7 @@ import type {
   CameraView,
   EdgeConfig,
   GroupLabel,
+  IncidentStep,
   NodeConfig,
   ExportQuality,
   PipelineSnapshot,
@@ -149,9 +154,15 @@ interface PipelineState {
   failedNodeIds: string[]
   failNodeId: string | null
   randomInterrupts: boolean
+  randomNodeFailures: boolean
   failureIntervalMin: number
   failureIntervalMax: number
+  incidentSteps: IncidentStep[]
+  incidentPlaying: boolean
+  incidentStepIndex: number
   history: PipelineSnapshot[]
+  future: PipelineSnapshot[]
+  clipboard: TopologyClipboard | null
   toast: string | null
   selectNode: (id: string | null) => void
   selectNodes: (ids: string[]) => void
@@ -211,8 +222,15 @@ interface PipelineState {
   setNodeFailed: (id: string, failed: boolean) => void
   toggleRandomInterrupts: () => void
   advanceRandomInterrupt: () => void
+  toggleRandomNodeFailures: () => void
+  advanceRandomNodeFailure: () => void
   setFailureIntervalMin: (value: number) => void
   setFailureIntervalMax: (value: number) => void
+  addIncidentStep: (label?: string) => void
+  removeIncidentStep: (id: string) => void
+  playIncidentSequence: () => void
+  stopIncidentSequence: () => void
+  advanceIncidentSequence: () => void
   setToast: (message: string | null) => void
   addNode: () => void
   setNodeTypeQuantity: (typeName: string, quantity: number) => void
@@ -232,6 +250,14 @@ interface PipelineState {
   updateEdge: (id: string, patch: Partial<EdgeConfig>) => void
   removeEdge: (id: string) => void
   undo: () => void
+  redo: () => void
+  copySelection: () => void
+  pasteClipboard: () => void
+  duplicateSelection: () => void
+  deleteSelection: () => void
+  nudgeSelection: (delta: Vec3) => void
+  alignSelection: (axis: FloorAxis, mode: AlignMode) => void
+  distributeSelection: (axis: FloorAxis) => void
   resetToPreset: () => void
   loadPreset: (presetId: string) => void
   importSnapshot: (snapshot: PipelineSnapshot) => void
@@ -400,8 +426,10 @@ function sceneFromSnapshot(
     failedNodeIds: string[]
     failNodeId: string | null
     randomInterrupts: boolean
+    randomNodeFailures: boolean
     failureIntervalMin: number
     failureIntervalMax: number
+    incidentSteps: IncidentStep[]
     edges: EdgeConfig[]
   },
 ) {
@@ -485,6 +513,10 @@ function sceneFromSnapshot(
       snapshot.failNodeId === undefined ? current.failNodeId : snapshot.failNodeId,
     ),
     randomInterrupts: snapshot.randomInterrupts ?? snapshot.randomFailures ?? current.randomInterrupts,
+    randomNodeFailures: snapshot.randomNodeFailures ?? current.randomNodeFailures,
+    incidentSteps: normalizeIncidentSteps(snapshot.incidentSteps ?? current.incidentSteps),
+    incidentPlaying: false,
+    incidentStepIndex: 0,
     ...normalizeFailureIntervalRange(
       snapshot.failureIntervalMin === undefined ? current.failureIntervalMin : snapshot.failureIntervalMin,
       snapshot.failureIntervalMax === undefined ? current.failureIntervalMax : snapshot.failureIntervalMax,
@@ -581,6 +613,7 @@ export const usePipelineStore = create<PipelineState>()(
         const { nodes, edges, groupLabels, history } = get()
         set({
           history: [...history.slice(-(MAX_HISTORY - 1)), snapshotOf(nodes, edges, groupLabels)],
+          future: [],
         })
       }
 
@@ -640,9 +673,15 @@ export const usePipelineStore = create<PipelineState>()(
         failedNodeIds: [],
         failNodeId: defaultFailNodeId(initial.nodes),
         randomInterrupts: false,
+        randomNodeFailures: false,
         failureIntervalMin: DEFAULT_FAILURE_INTERVAL_MIN,
         failureIntervalMax: DEFAULT_FAILURE_INTERVAL_MAX,
+        incidentSteps: [],
+        incidentPlaying: false,
+        incidentStepIndex: 0,
         history: [],
+        future: [],
+        clipboard: null,
         toast: null,
 
         selectNode: (id) =>
@@ -977,6 +1016,89 @@ export const usePipelineStore = create<PipelineState>()(
         setFailureIntervalMax: (value) =>
           set(normalizeFailureIntervalRange(get().failureIntervalMin, value)),
 
+        toggleRandomNodeFailures: () => {
+          const next = !get().randomNodeFailures
+          set({
+            randomNodeFailures: next,
+            failedNodeIds: next ? get().failedNodeIds : [],
+            toast: next ? 'Random node failures started.' : 'Random node failures stopped.',
+          })
+        },
+
+        advanceRandomNodeFailure: () => {
+          if (!get().randomNodeFailures) return
+          if (get().failedNodeIds.length > 0) {
+            set({ failedNodeIds: [] })
+            return
+          }
+          const nextId = pickRandomFailureTarget(get().nodes, get().failedNodeIds)
+          if (!nextId) {
+            set({ toast: 'No node available to fail.' })
+            return
+          }
+          set({
+            failNodeId: nextId,
+            failedNodeIds: [nextId],
+          })
+        },
+
+        addIncidentStep: (label) => {
+          const state = get()
+          const step = captureIncidentStep(state, label ?? `Step ${state.incidentSteps.length + 1}`)
+          set({
+            incidentSteps: [...state.incidentSteps, step],
+            toast: `Saved incident step ${step.label}.`,
+          })
+        },
+
+        removeIncidentStep: (id) => {
+          set({
+            incidentSteps: get().incidentSteps.filter((step) => step.id !== id),
+            incidentPlaying: false,
+          })
+        },
+
+        playIncidentSequence: () => {
+          const steps = get().incidentSteps
+          const first = steps[0]
+          if (!first) {
+            set({ toast: 'Add at least one incident step.' })
+            return
+          }
+          set({
+            incidentPlaying: true,
+            incidentStepIndex: 0,
+            trafficMode: first.trafficMode,
+            alertActive: first.alertActive,
+            alertSourceId: first.alertSourceId,
+            alertTargetId: first.alertTargetId,
+            interruptedEdgeIds: pruneInterruptedEdgeIds(first.interruptedEdgeIds, get().edges),
+            failedNodeIds: pruneFailedNodeIds(first.failedNodeIds, get().nodes),
+          })
+        },
+
+        stopIncidentSequence: () => set({ incidentPlaying: false }),
+
+        advanceIncidentSequence: () => {
+          const state = get()
+          if (!state.incidentPlaying) return
+          const nextIndex = state.incidentStepIndex + 1
+          const next = state.incidentSteps[nextIndex]
+          if (!next) {
+            set({ incidentPlaying: false })
+            return
+          }
+          set({
+            incidentStepIndex: nextIndex,
+            trafficMode: next.trafficMode,
+            alertActive: next.alertActive,
+            alertSourceId: next.alertSourceId,
+            alertTargetId: next.alertTargetId,
+            interruptedEdgeIds: pruneInterruptedEdgeIds(next.interruptedEdgeIds, state.edges),
+            failedNodeIds: pruneFailedNodeIds(next.failedNodeIds, state.nodes),
+          })
+        },
+
         setToast: (message) => set({ toast: message }),
 
         addNode: () => {
@@ -1084,10 +1206,31 @@ export const usePipelineStore = create<PipelineState>()(
         },
 
         moveGroupLabel: (id, position) => {
+          const label = get().groupLabels.find((entry) => entry.id === id)
+          if (!label) return
+          const next = clampLabelPosition(position)
+          const delta: Vec3 = [
+            next[0] - label.position[0],
+            next[1] - label.position[1],
+            next[2] - label.position[2],
+          ]
+          const tagged = new Set(label.nodeIds)
           set({
-            groupLabels: get().groupLabels.map((label) =>
-              label.id === id ? { ...label, position: clampLabelPosition(position) } : label,
-            ),
+            groupLabels: get().groupLabels.map((entry) => (entry.id === id ? { ...entry, position: next } : entry)),
+            nodes:
+              tagged.size === 0
+                ? get().nodes
+                : get().nodes.map((node) =>
+                    tagged.has(node.id)
+                      ? {
+                          ...node,
+                          position: clampNodePosition(
+                            [node.position[0] + delta[0], node.position[1] + delta[1], node.position[2] + delta[2]],
+                            get().nodeSize,
+                          ),
+                        }
+                      : node,
+                  ),
             presetId: 'custom',
           })
         },
@@ -1293,7 +1436,7 @@ export const usePipelineStore = create<PipelineState>()(
         },
 
         undo: () => {
-          const { history } = get()
+          const { history, future, nodes, edges, groupLabels } = get()
           const previous = history[history.length - 1]
           if (!previous) {
             set({ toast: 'Nothing to undo.' })
@@ -1304,12 +1447,133 @@ export const usePipelineStore = create<PipelineState>()(
             edges: structuredClone(previous.edges),
             groupLabels: structuredClone(previous.groupLabels ?? []),
             history: history.slice(0, -1),
+            future: [...future, snapshotOf(nodes, edges, groupLabels)],
             interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, previous.edges),
             interruptEdgeId: resolveInterruptEdgeId(previous.edges, get().interruptEdgeId),
             failedNodeIds: pruneFailedNodeIds(get().failedNodeIds, previous.nodes),
             failNodeId: resolveFailNodeId(previous.nodes, get().failNodeId),
             ...nodeSelection([]),
             selectedEdgeId: null,
+            presetId: 'custom',
+          })
+        },
+
+        redo: () => {
+          const { history, future, nodes, edges, groupLabels } = get()
+          const next = future[future.length - 1]
+          if (!next) {
+            set({ toast: 'Nothing to redo.' })
+            return
+          }
+          set({
+            nodes: normalizeNodes(structuredClone(next.nodes)),
+            edges: structuredClone(next.edges),
+            groupLabels: structuredClone(next.groupLabels ?? []),
+            history: [...history, snapshotOf(nodes, edges, groupLabels)],
+            future: future.slice(0, -1),
+            interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, next.edges),
+            interruptEdgeId: resolveInterruptEdgeId(next.edges, get().interruptEdgeId),
+            failedNodeIds: pruneFailedNodeIds(get().failedNodeIds, next.nodes),
+            failNodeId: resolveFailNodeId(next.nodes, get().failNodeId),
+            ...nodeSelection([]),
+            selectedEdgeId: null,
+            presetId: 'custom',
+          })
+        },
+
+        copySelection: () => {
+          const state = get()
+          const clipboard = copySelection(
+            state.nodes,
+            state.edges,
+            state.groupLabels,
+            state.selectedNodeIds,
+            state.selectedEdgeId,
+          )
+          if (!clipboard) {
+            set({ toast: 'Select a node or vector to copy.' })
+            return
+          }
+          set({ clipboard, toast: 'Copied selection.' })
+        },
+
+        pasteClipboard: () => {
+          const clipboard = get().clipboard
+          if (!clipboard) {
+            set({ toast: 'Nothing to paste.' })
+            return
+          }
+          pushHistory()
+          const pasted = pasteClipboard(clipboard)
+          const nodes = normalizeNodes([...get().nodes, ...pasted.nodes])
+          const edges = normalizeEdges([...get().edges, ...pasted.edges])
+          set({
+            nodes,
+            edges,
+            groupLabels: [...get().groupLabels, ...pasted.groupLabels],
+            ...nodeSelection(pasted.nodes.map((node) => node.id)),
+            selectedEdgeId: pasted.nodes.length === 0 ? (pasted.edges[0]?.id ?? null) : null,
+            presetId: 'custom',
+            toast: 'Pasted selection.',
+          })
+        },
+
+        duplicateSelection: () => {
+          get().copySelection()
+          get().pasteClipboard()
+        },
+
+        deleteSelection: () => {
+          const state = get()
+          if (state.selectedEdgeId) {
+            state.removeEdge(state.selectedEdgeId)
+            return
+          }
+          if (state.selectedNodeIds.length === 0) {
+            set({ toast: 'Nothing selected to delete.' })
+            return
+          }
+          for (const id of [...state.selectedNodeIds]) get().removeNode(id)
+        },
+
+        nudgeSelection: (delta) => {
+          const state = get()
+          if (state.selectedNodeIds.length === 0) return
+          pushHistory()
+          set({
+            nodes: nudgeNodes(
+              state.nodes,
+              state.selectedNodeIds,
+              delta,
+              state.nodeSize,
+              state.lockZAxis && state.viewMode === '3d',
+            ),
+            presetId: 'custom',
+          })
+        },
+
+        alignSelection: (axis, mode) => {
+          const state = get()
+          if (state.selectedNodeIds.length < 2) {
+            set({ toast: 'Select at least two nodes to align.' })
+            return
+          }
+          pushHistory()
+          set({
+            nodes: alignNodes(state.nodes, state.selectedNodeIds, axis, mode, state.nodeSize),
+            presetId: 'custom',
+          })
+        },
+
+        distributeSelection: (axis) => {
+          const state = get()
+          if (state.selectedNodeIds.length < 3) {
+            set({ toast: 'Select at least three nodes to distribute.' })
+            return
+          }
+          pushHistory()
+          set({
+            nodes: distributeNodes(state.nodes, state.selectedNodeIds, axis, state.nodeSize),
             presetId: 'custom',
           })
         },
@@ -1354,6 +1618,11 @@ export const usePipelineStore = create<PipelineState>()(
             failedNodeIds: [],
             failNodeId: defaultFailNodeId(cloned.nodes),
             randomInterrupts: false,
+            randomNodeFailures: false,
+            incidentSteps: [],
+            incidentPlaying: false,
+            incidentStepIndex: 0,
+            future: [],
             alertActive: false,
             alertSourceId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).sourceId,
             alertTargetId: defaultAlertEndpoints(OBSERVABILITY_PRESET.nodes).targetId,
@@ -1401,6 +1670,11 @@ export const usePipelineStore = create<PipelineState>()(
             failedNodeIds: [],
             failNodeId: defaultFailNodeId(cloned.nodes),
             randomInterrupts: false,
+            randomNodeFailures: false,
+            incidentSteps: [],
+            incidentPlaying: false,
+            incidentStepIndex: 0,
+            future: [],
             alertActive: false,
             alertSourceId: defaultAlertEndpoints(cloned.nodes).sourceId,
             alertTargetId: defaultAlertEndpoints(cloned.nodes).targetId,
@@ -1529,8 +1803,10 @@ export const usePipelineStore = create<PipelineState>()(
             failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
             failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
             randomInterrupts: state.randomInterrupts,
+            randomNodeFailures: state.randomNodeFailures,
             failureIntervalMin: state.failureIntervalMin,
             failureIntervalMax: state.failureIntervalMax,
+            incidentSteps: state.incidentSteps,
           }
         },
       }
@@ -1583,8 +1859,10 @@ export const usePipelineStore = create<PipelineState>()(
         failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
         failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
         randomInterrupts: state.randomInterrupts,
+        randomNodeFailures: state.randomNodeFailures,
         failureIntervalMin: state.failureIntervalMin,
         failureIntervalMax: state.failureIntervalMax,
+        incidentSteps: state.incidentSteps,
       }),
       merge: (persisted, current) => {
         const topology = persistedTopology(persisted)
@@ -1778,6 +2056,12 @@ export const usePipelineStore = create<PipelineState>()(
             readBoolean(persisted, 'randomInterrupts') ??
             readBoolean(persisted, 'randomFailures') ??
             current.randomInterrupts,
+          randomNodeFailures: readBoolean(persisted, 'randomNodeFailures') ?? current.randomNodeFailures,
+          incidentSteps: normalizeIncidentSteps(
+            typeof persisted === 'object' && persisted !== null && 'incidentSteps' in persisted
+              ? ((persisted as { incidentSteps?: IncidentStep[] }).incidentSteps ?? current.incidentSteps)
+              : current.incidentSteps,
+          ),
           ...normalizeFailureIntervalRange(
             typeof persisted === 'object' &&
               persisted !== null &&

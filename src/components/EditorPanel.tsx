@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, Trash2, Undo2, X } from 'lucide-react'
+import { ChevronDown, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode, type RefObject } from 'react'
 import {
   MAX_LABEL_DISTANCE,
@@ -13,14 +13,17 @@ import {
   MIN_PACKET_SIZE,
   clampLabelDistance,
   clampNodeSize,
+  regionAt,
 } from '../lib/constants'
 import { CURVE_OFFSET_LIMIT, edgeDisplayName, edgeEndLabel, isFreeEdgeEnd, setEdgeEnd } from '../lib/edgeGeometry'
 import { failoverIsActive, isFailoverEdge, primaryEdges } from '../lib/failover'
+import { searchTopology } from '../lib/search'
 import {
   failoverNodeIsActive,
   isFailoverNode,
   nodeIsFailed,
   primaryNodes,
+  watchedIds,
 } from '../lib/nodeFailover'
 import { edgeLineStyle, edgeLineWidth, edgePacketShape, edgePacketSize } from '../lib/links'
 import { THEME_PRESETS } from '../lib/theme'
@@ -28,6 +31,7 @@ import { derivedFloorHex } from '../lib/threeScene'
 import { BUILTIN_NODE_TYPES, MAX_NODE_QUANTITY, MIN_NODE_QUANTITY, nodeTypeName, nodesOfTypeInRegion, typeKey } from '../lib/nodeQuantity'
 import { usePipelineStore } from '../store/usePipelineStore'
 import { AnimationControl } from './AnimationControl'
+import { IncidentControl } from './IncidentControl'
 import { RandomInterruptControl } from './RandomInterruptControl'
 import { ExportPanel } from './ExportPanel'
 import type { PipelineSceneHandle } from './PipelineScene3D'
@@ -42,6 +46,7 @@ import {
   EDGE_KINDS,
   FLOW_DIRECTIONS,
   LINE_STYLES,
+  NODE_ICONS,
   NODE_KINDS,
   NODE_SHAPES,
   PACKET_SHAPES,
@@ -50,6 +55,7 @@ import {
   type FlowDirection,
   type LineStyle,
   type NodeConfig,
+  type NodeIcon,
   type NodeKind,
   type NodeShape,
   type PacketShape,
@@ -293,7 +299,29 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const setThemePanel = usePipelineStore((state) => state.setThemePanel)
   const setThemeAccent = usePipelineStore((state) => state.setThemeAccent)
   const undo = usePipelineStore((state) => state.undo)
+  const redo = usePipelineStore((state) => state.redo)
+  const copySelection = usePipelineStore((state) => state.copySelection)
+  const pasteClipboard = usePipelineStore((state) => state.pasteClipboard)
+  const duplicateSelection = usePipelineStore((state) => state.duplicateSelection)
+  const deleteSelection = usePipelineStore((state) => state.deleteSelection)
+  const alignSelection = usePipelineStore((state) => state.alignSelection)
+  const distributeSelection = usePipelineStore((state) => state.distributeSelection)
+  const flyToRegion = usePipelineStore((state) => state.flyToRegion)
   const savedPipelineName = usePipelineStore((state) => state.savedPipelineName)
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchHits = useMemo(() => searchTopology(searchQuery, nodes, edges), [searchQuery, nodes, edges])
+  const jumpToHit = (kind: 'node' | 'edge', id: string) => {
+    if (kind === 'node') {
+      const node = nodes.find((entry) => entry.id === id)
+      selectNode(id)
+      if (node) flyToRegion(regionAt(node.position[0], node.position[2]))
+      return
+    }
+    selectEdge(id)
+    const edge = edges.find((entry) => entry.id === id)
+    const anchor = nodes.find((entry) => entry.id === edge?.source) ?? nodes.find((entry) => entry.id === edge?.target)
+    if (anchor) flyToRegion(regionAt(anchor.position[0], anchor.position[2]))
+  }
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null
@@ -375,6 +403,14 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
           </button>
           <button
             type="button"
+            onClick={redo}
+            className="rounded-md border border-[var(--theme-border)] p-1.5 text-[var(--theme-text)] hover:bg-[var(--theme-surface)]"
+            title="Redo"
+          >
+            <Redo2 size={14} />
+          </button>
+          <button
+            type="button"
             onClick={() => setEditMode(false)}
             className="rounded-md border border-[var(--theme-border)] p-1.5 text-[var(--theme-text)] hover:bg-[var(--theme-surface)]"
             title="Close editor"
@@ -411,6 +447,44 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
+        <div className="space-y-1.5">
+          <input
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search nodes and vectors"
+            aria-label="Search nodes and vectors"
+            className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+          />
+          {searchHits.length > 0 && (
+            <div className="space-y-1">
+              {searchHits.map((hit) => (
+                <button
+                  key={`${hit.kind}-${hit.id}`}
+                  type="button"
+                  onClick={() => jumpToHit(hit.kind, hit.id)}
+                  className="flex w-full items-center justify-between rounded-md border border-[var(--theme-border)] px-2 py-1 text-left font-mono text-[10px] text-[var(--theme-text)]"
+                >
+                  <span className="truncate">{hit.label}</span>
+                  <span className="text-[var(--theme-muted)]">{hit.kind}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1">
+            <button type="button" onClick={copySelection} className="rounded-md border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+              Copy
+            </button>
+            <button type="button" onClick={pasteClipboard} className="rounded-md border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+              Paste
+            </button>
+            <button type="button" onClick={duplicateSelection} className="rounded-md border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+              Duplicate
+            </button>
+            <button type="button" onClick={deleteSelection} className="rounded-md border border-[var(--theme-border)] px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]">
+              Delete
+            </button>
+          </div>
+        </div>
         {tab === 'scene' && (
           <>
             <CollapsibleSection
@@ -435,6 +509,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               onOpenChange={(open) => setSectionOpen('Traffic', open)}
             >
               <TrafficControl />
+              <IncidentControl />
             </CollapsibleSection>
 
             <CollapsibleSection
@@ -596,6 +671,9 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
         {tab === 'labels' && (
         <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
           <FieldLabel>Labels</FieldLabel>
+          <p className="font-mono text-[10px] text-[var(--theme-muted)]">
+            Drag a label to move it. Tagged nodes move with the label.
+          </p>
           <form
             className="flex gap-1.5"
             onSubmit={(event) => {
@@ -820,6 +898,35 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
               {selectedNodeIds.length} nodes selected. Drag any selected node to move the group.
             </p>
             <SnapHeightControl key={(selectedNodeIds ?? []).join('|')} />
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['x', 'min', 'Left'],
+                  ['x', 'center', 'Center X'],
+                  ['x', 'max', 'Right'],
+                  ['z', 'min', 'Front'],
+                  ['z', 'center', 'Center Z'],
+                  ['z', 'max', 'Back'],
+                ] as const
+              ).map(([axis, mode, label]) => (
+                <button
+                  key={`${axis}-${mode}`}
+                  type="button"
+                  onClick={() => alignSelection(axis, mode)}
+                  className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button type="button" onClick={() => distributeSelection('x')} className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]">
+                Distribute X
+              </button>
+              <button type="button" onClick={() => distributeSelection('z')} className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]">
+                Distribute Z
+              </button>
+            </div>
           </div>
         )}
 
@@ -1058,6 +1165,21 @@ function NodeEditor({
         </select>
       </div>
       <div>
+        <FieldLabel>Icon</FieldLabel>
+        <select
+          value={node.icon ?? ''}
+          onChange={(event) => onChange({ icon: (event.target.value || undefined) as NodeIcon | undefined })}
+          className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
+        >
+          <option value="">None</option>
+          {NODE_ICONS.map((icon) => (
+            <option key={icon} value={icon}>
+              {icon}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
         <FieldLabel>Node type</FieldLabel>
         <select
           value={node.kind ?? 'primary'}
@@ -1067,10 +1189,11 @@ function NodeEditor({
               onChange({
                 kind,
                 failoverFor: node.failoverFor ?? watchOptions[0]?.id,
+                failoverForIds: watchedIds(node).length > 0 ? watchedIds(node) : watchOptions[0] ? [watchOptions[0].id] : [],
               })
               return
             }
-            onChange({ kind: 'primary', failoverFor: undefined })
+            onChange({ kind: 'primary', failoverFor: undefined, failoverForIds: undefined })
           }}
           className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
         >
@@ -1084,18 +1207,26 @@ function NodeEditor({
       {isFailoverNode(node) ? (
         <div>
           <FieldLabel>Activates when</FieldLabel>
-          <select
-            value={node.failoverFor ?? ''}
-            onChange={(event) => onChange({ failoverFor: event.target.value || undefined })}
-            className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
-          >
-            <option value="">Choose a primary node</option>
-            {watchOptions.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.label}
-              </option>
-            ))}
-          </select>
+          <div className="max-h-32 space-y-1 overflow-auto rounded-md border border-[var(--theme-border)] p-1.5">
+            {watchOptions.map((entry) => {
+              const checked = watchedIds(node).includes(entry.id)
+              return (
+                <label key={entry.id} className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => {
+                      const next = checked
+                        ? watchedIds(node).filter((id) => id !== entry.id)
+                        : [...watchedIds(node), entry.id]
+                      onChange({ failoverFor: next[0], failoverForIds: next })
+                    }}
+                  />
+                  {entry.label}
+                </label>
+              )
+            })}
+          </div>
         </div>
       ) : (
         <button
@@ -1260,11 +1391,12 @@ function EdgeEditor({
               onChange({
                 kind,
                 failoverFor: edge.failoverFor ?? watchOptions[0]?.id,
+                failoverForIds: watchedIds(edge).length > 0 ? watchedIds(edge) : watchOptions[0] ? [watchOptions[0].id] : [],
                 lineStyle: edge.lineStyle ?? 'dotted',
               })
               return
             }
-            onChange({ kind: 'flow', failoverFor: undefined })
+            onChange({ kind: 'flow', failoverFor: undefined, failoverForIds: undefined })
           }}
           className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)]"
         >
@@ -1278,18 +1410,26 @@ function EdgeEditor({
       {isFailoverEdge(edge) ? (
         <div>
           <FieldLabel>Activates when</FieldLabel>
-          <select
-            value={edge.failoverFor ?? ''}
-            onChange={(event) => onChange({ failoverFor: event.target.value || undefined })}
-            className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
-          >
-            <option value="">Choose a primary vector</option>
-            {watchOptions.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {edgeName(entry)}
-              </option>
-            ))}
-          </select>
+          <div className="max-h-32 space-y-1 overflow-auto rounded-md border border-[var(--theme-border)] p-1.5">
+            {watchOptions.map((entry) => {
+              const checked = watchedIds(edge).includes(entry.id)
+              return (
+                <label key={entry.id} className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => {
+                      const next = checked
+                        ? watchedIds(edge).filter((id) => id !== entry.id)
+                        : [...watchedIds(edge), entry.id]
+                      onChange({ failoverFor: next[0], failoverForIds: next })
+                    }}
+                  />
+                  {edgeName(entry)}
+                </label>
+              )
+            })}
+          </div>
         </div>
       ) : (
         <button

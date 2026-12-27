@@ -2,6 +2,7 @@ import { ALERT_EDGE_ID } from './alerts'
 import {
   nodeIsFailed,
   nodeIsStandbyFailover,
+  watchedIds,
 } from './nodeFailover'
 import type { EdgeConfig, EdgeKind, NodeConfig } from '../types/pipeline'
 import { EDGE_KINDS } from '../types/pipeline'
@@ -36,7 +37,7 @@ export function resolveInterruptEdgeId(edges: EdgeConfig[], interruptEdgeId: str
 export function randomInterruptCandidates(edges: EdgeConfig[], interruptedEdgeIds: string[]): EdgeConfig[] {
   const available = primaryEdges(edges).filter((edge) => !interruptedEdgeIds.includes(edge.id))
   const covered = available.filter((primary) =>
-    edges.some((edge) => isFailoverEdge(edge) && edge.failoverFor === primary.id),
+    edges.some((edge) => isFailoverEdge(edge) && watchedIds(edge).includes(primary.id)),
   )
   return covered.length > 0 ? covered : available
 }
@@ -83,10 +84,12 @@ export function failoverIsActive(
   _nodes: NodeConfig[] = [],
   failedNodeIds: string[] = [],
 ): boolean {
-  if (!isFailoverEdge(edge) || !edge.failoverFor) return false
-  const primary = edges.find((entry) => entry.id === edge.failoverFor)
-  if (!primary || isFailoverEdge(primary)) return false
-  return edgeIsInterrupted(primary.id, interruptedEdgeIds) || edgeTouchesFailedNode(primary, failedNodeIds)
+  if (!isFailoverEdge(edge)) return false
+  return watchedIds(edge).some((watchId) => {
+    const primary = edges.find((entry) => entry.id === watchId)
+    if (!primary || isFailoverEdge(primary)) return false
+    return edgeIsInterrupted(primary.id, interruptedEdgeIds) || edgeTouchesFailedNode(primary, failedNodeIds)
+  })
 }
 
 export function edgeCarriesPackets(
@@ -145,18 +148,19 @@ export function edgeUsesBrokenDash(
 
 export function normalizeFailoverFields(edge: EdgeConfig, edges: EdgeConfig[]): EdgeConfig {
   if (!isFailoverEdge(edge)) {
-    const { failoverFor: _failoverFor, kind: _kind, ...rest } = edge
+    const { failoverFor: _failoverFor, failoverForIds: _failoverForIds, kind: _kind, ...rest } = edge
     return rest
   }
 
-  const watchId = edge.failoverFor
-  const primary = watchId ? edges.find((entry) => entry.id === watchId) : undefined
-  const failoverFor =
-    primary && !isFailoverEdge(primary) && primary.id !== edge.id ? primary.id : undefined
+  const failoverForIds = watchedIds(edge).filter((watchId) => {
+    const primary = edges.find((entry) => entry.id === watchId)
+    return Boolean(primary && !isFailoverEdge(primary) && primary.id !== edge.id)
+  })
 
   return {
     ...edge,
     kind: 'failover',
-    failoverFor,
+    failoverFor: failoverForIds[0],
+    failoverForIds,
   }
 }

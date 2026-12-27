@@ -58,7 +58,7 @@ function replicaPosition(base: Vec3, index: number): Vec3 {
 function templateForType(nodes: NodeConfig[], typeName: string): NodeConfig {
   const existing = nodesOfType(nodes, typeName)[0]
   if (existing) {
-    const { kind: _kind, failoverFor: _failoverFor, ...template } = structuredClone(existing)
+    const { kind: _kind, failoverFor: _failoverFor, failoverForIds: _failoverForIds, ...template } = structuredClone(existing)
     return {
       ...template,
       nodeType: typeName,
@@ -68,7 +68,7 @@ function templateForType(nodes: NodeConfig[], typeName: string): NodeConfig {
 
   const catalog = CATALOG_NODES.find((node) => typeKey(node.label) === typeKey(typeName))
   if (catalog) {
-    const { kind: _kind, failoverFor: _failoverFor, ...template } = structuredClone(catalog)
+    const { kind: _kind, failoverFor: _failoverFor, failoverForIds: _failoverForIds, ...template } = structuredClone(catalog)
     return {
       ...template,
       id: createId('node'),

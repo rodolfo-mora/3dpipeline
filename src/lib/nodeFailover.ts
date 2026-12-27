@@ -64,6 +64,18 @@ export function nodeIsFailed(nodeId: string, failedNodeIds: string[]): boolean {
   return failedNodeIds.includes(nodeId)
 }
 
+export function pickRandomFailureTarget(nodes: NodeConfig[], failedNodeIds: string[]): string | null {
+  const available = primaryNodes(nodes).filter((node) => !failedNodeIds.includes(node.id))
+  const pool = available.length > 0 ? available : primaryNodes(nodes)
+  if (pool.length === 0) return null
+  return pool[Math.floor(Math.random() * pool.length)]?.id ?? null
+}
+
+export function watchedIds(item: { failoverFor?: string; failoverForIds?: string[] }): string[] {
+  const ids = item.failoverForIds?.length ? item.failoverForIds : item.failoverFor ? [item.failoverFor] : []
+  return [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))]
+}
+
 export function failoverNodeIsActive(
   node: NodeConfig,
   _nodes: NodeConfig[],
@@ -72,17 +84,19 @@ export function failoverNodeIsActive(
   interruptedEdgeIds: string[],
 ): boolean {
   if (!isFailoverNode(node) || nodeIsFailed(node.id, failedNodeIds)) return false
-  if (node.failoverFor && nodeIsFailed(node.failoverFor, failedNodeIds)) return true
+  if (watchedIds(node).some((id) => nodeIsFailed(id, failedNodeIds))) return true
   return edges.some((edge) => {
-    if (edge.kind !== 'failover' || !edge.failoverFor) return false
+    if (edge.kind !== 'failover') return false
     if (edge.source !== node.id && edge.target !== node.id) return false
-    const primary = edges.find((entry) => entry.id === edge.failoverFor)
-    if (!primary || primary.kind === 'failover') return false
-    return (
-      interruptedEdgeIds.includes(primary.id) ||
-      nodeIsFailed(primary.source, failedNodeIds) ||
-      nodeIsFailed(primary.target, failedNodeIds)
-    )
+    return watchedIds(edge).some((watchId) => {
+      const primary = edges.find((entry) => entry.id === watchId)
+      if (!primary || primary.kind === 'failover') return false
+      return (
+        interruptedEdgeIds.includes(primary.id) ||
+        nodeIsFailed(primary.source, failedNodeIds) ||
+        nodeIsFailed(primary.target, failedNodeIds)
+      )
+    })
   })
 }
 
@@ -98,19 +112,20 @@ export function nodeIsStandbyFailover(
 
 export function normalizeNodeFailoverFields(node: NodeConfig, nodes: NodeConfig[]): NodeConfig {
   if (!isFailoverNode(node)) {
-    const { failoverFor: _failoverFor, kind: _kind, ...rest } = node
+    const { failoverFor: _failoverFor, failoverForIds: _failoverForIds, kind: _kind, ...rest } = node
     return rest
   }
 
-  const watchId = node.failoverFor
-  const primary = watchId ? nodes.find((entry) => entry.id === watchId) : undefined
-  const failoverFor =
-    primary && !isFailoverNode(primary) && primary.id !== node.id ? primary.id : undefined
+  const failoverForIds = watchedIds(node).filter((watchId) => {
+    const primary = nodes.find((entry) => entry.id === watchId)
+    return Boolean(primary && !isFailoverNode(primary) && primary.id !== node.id)
+  })
 
   return {
     ...node,
     kind: 'failover',
-    failoverFor,
+    failoverFor: failoverForIds[0],
+    failoverForIds,
   }
 }
 

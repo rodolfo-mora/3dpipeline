@@ -32,6 +32,7 @@ import {
   clampRegion,
   regionCenter,
 } from '../lib/constants'
+import { nodeIconImage } from '../lib/nodeIcons'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
 import {
   curveOffsetFromMidpoint,
@@ -106,6 +107,8 @@ export interface PipelineSceneHandle {
     animation?: boolean,
   ) => Promise<string>
   exportImage: (quality: ExportQuality) => Promise<string>
+  fitAll: () => void
+  zoomToSelection: () => void
 }
 
 interface PacketRuntime {
@@ -128,6 +131,7 @@ interface NodeRuntime {
   contactShadow: THREE.Mesh
   pulseRing?: THREE.Mesh
   alertRing?: THREE.Mesh
+  icon?: THREE.Sprite
   baseEmissive: number
 }
 
@@ -287,6 +291,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     | null
   >(null)
   const exportImageRef = useRef<((quality: ExportQuality) => Promise<string>) | null>(null)
+  const fitAllRef = useRef<(() => void) | null>(null)
+  const zoomToSelectionRef = useRef<(() => void) | null>(null)
   const nodes = usePipelineStore((state) => state.nodes)
   const edges = usePipelineStore((state) => state.edges)
   const interruptedEdgeIds = usePipelineStore((state) => state.interruptedEdgeIds)
@@ -436,6 +442,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (!exportImage) return Promise.reject(new Error('3D canvas is not ready.'))
       return exportImage(quality)
     },
+    fitAll: () => fitAllRef.current?.(),
+    zoomToSelection: () => zoomToSelectionRef.current?.(),
   }))
 
   useEffect(() => {
@@ -645,6 +653,50 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (state.cameraSyncId !== previous.cameraSyncId) applyStoredCamera()
     })
 
+    const frameNodes = (framed: typeof nodesRef.current) => {
+      const current = framed.length > 0 ? framed : nodesRef.current
+      if (current.length === 0) {
+        const center = regionCenter(clampRegion(usePipelineStore.getState().activeRegion))
+        orbit.targetX = center.x
+        orbit.targetZ = center.z
+        orbit.radius = defaultCameraView(container.clientWidth).radius
+        applyOrbit()
+        return
+      }
+      let minX = Infinity
+      let maxX = -Infinity
+      let minZ = Infinity
+      let maxZ = -Infinity
+      for (const node of current) {
+        minX = Math.min(minX, node.position[0])
+        maxX = Math.max(maxX, node.position[0])
+        minZ = Math.min(minZ, node.position[2])
+        maxZ = Math.max(maxZ, node.position[2])
+      }
+      orbit.targetX = (minX + maxX) / 2
+      orbit.targetZ = (minZ + maxZ) / 2
+      const span = Math.max(6, maxX - minX + 4, maxZ - minZ + 4)
+      orbit.radius = THREE.MathUtils.clamp(span * 1.35, MIN_CAMERA_RADIUS, MAX_CAMERA_RADIUS)
+      applyOrbit()
+      saveCameraView(true)
+    }
+    fitAllRef.current = () => frameNodes(nodesRef.current)
+    zoomToSelectionRef.current = () => {
+      const selectedIds = selectedNodeIdsRef.current
+      const selected = nodesRef.current.filter((node) => selectedIds.includes(node.id))
+      if (selected.length > 0) {
+        frameNodes(selected)
+        return
+      }
+      const edgeId = usePipelineStore.getState().selectedEdgeId
+      const edge = nodesRef.current.length ? usePipelineStore.getState().edges.find((entry) => entry.id === edgeId) : null
+      if (edge) {
+        frameNodes(nodesRef.current.filter((node) => node.id === edge.source || node.id === edge.target))
+        return
+      }
+      frameNodes(nodesRef.current)
+    }
+
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
     const projected = new THREE.Vector3()
@@ -717,6 +769,33 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         wire.userData.nodeId = node.id
 
         visual.add(body, wire)
+        let icon: THREE.Sprite | undefined
+        if (node.icon) {
+          const canvasIcon = document.createElement('canvas')
+          canvasIcon.width = 64
+          canvasIcon.height = 64
+          const iconCtx = canvasIcon.getContext('2d')
+          const image = nodeIconImage(node.icon, '#EDE6D9')
+          const texture = new THREE.CanvasTexture(canvasIcon)
+          const paintIcon = () => {
+            if (!iconCtx) return
+            iconCtx.clearRect(0, 0, 64, 64)
+            iconCtx.drawImage(image, 0, 0, 64, 64)
+            texture.needsUpdate = true
+          }
+          if (image.complete) paintIcon()
+          else image.addEventListener('load', paintIcon, { once: true })
+          icon = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: texture,
+              transparent: true,
+              depthTest: false,
+            }),
+          )
+          icon.scale.set(0.72, 0.72, 1)
+          icon.position.y = 0.08
+          visual.add(icon)
+        }
         group.add(visual, contactShadow)
 
         let pulseRing: THREE.Mesh | undefined
@@ -754,6 +833,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           contactShadow,
           pulseRing,
           alertRing,
+          icon,
           baseEmissive: 0.06,
         })
       }
@@ -1745,7 +1825,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
         orbit.lastX = event.clientX
         orbit.lastY = event.clientY
-        if (labelDrag.moved) applyDraggedLabelPosition(event.clientX, event.clientY)
+        if (labelDrag.moved) {
+          applyDraggedLabelPosition(event.clientX, event.clientY)
+          const label = groupLabelsRef.current.find((entry) => entry.id === labelDrag?.id)
+          if (label) moveGroupLabelRef.current(label.id, label.position)
+        }
         return
       }
 
@@ -1971,6 +2055,8 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       recordCanvasRef.current = null
       recordSceneRef.current = null
       exportImageRef.current = null
+      fitAllRef.current = null
+      zoomToSelectionRef.current = null
       resizeObserver.disconnect()
       window.removeEventListener('resize', resize)
       window.removeEventListener('pagehide', onPageHide)
@@ -2137,6 +2223,8 @@ function nodeVisualSignature(nodes: NodeConfig[]): string {
         node.position[2],
         node.kind ?? 'primary',
         node.failoverFor ?? '',
+        (node.failoverForIds ?? []).join(','),
+        node.icon ?? '',
       ].join(':'),
     )
     .join('|')
