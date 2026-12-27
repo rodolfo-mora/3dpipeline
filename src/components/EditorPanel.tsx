@@ -6,11 +6,13 @@ import {
   MAX_LINE_WIDTH,
   MAX_NODE_SIZE,
   MAX_PACKET_SIZE,
+  MAX_PACKET_SPEED,
   MIN_LABEL_DISTANCE,
   MIN_LABEL_FONT_SIZE,
   MIN_LINE_WIDTH,
   MIN_NODE_SIZE,
   MIN_PACKET_SIZE,
+  MIN_PACKET_SPEED,
   clampLabelDistance,
   clampNodeSize,
   regionAt,
@@ -1540,8 +1542,8 @@ function EdgeEditor({
         <AxisSlider
           label="Speed"
           value={edge.packetSpeed}
-          min={0.05}
-          max={1.5}
+          min={MIN_PACKET_SPEED}
+          max={MAX_PACKET_SPEED}
           onChange={(packetSpeed) => onChange({ packetSpeed })}
         />
       </div>

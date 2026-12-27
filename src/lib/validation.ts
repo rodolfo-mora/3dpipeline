@@ -5,6 +5,7 @@ import {
   type CameraView,
   type EdgeConfig,
   type FlowDirection,
+  type GroupLabel,
   type NodeConfig,
   type NodeIcon,
   type NodeShape,
@@ -16,10 +17,34 @@ import {
   type ViewMode,
   type Vec3,
 } from '../types/pipeline'
+import {
+  DEFAULT_LABEL_COLOR,
+  DEFAULT_LABEL_FONT_SIZE,
+  DEFAULT_NODE_SIZE,
+  MAX_IMPORT_BYTES,
+  MAX_PIPELINE_EDGES,
+  MAX_PIPELINE_GROUP_LABELS,
+  MAX_PIPELINE_ID_LENGTH,
+  MAX_PIPELINE_INCIDENT_STEPS,
+  MAX_PIPELINE_LABEL_LENGTH,
+  MAX_PIPELINE_NODE_TYPE_LENGTH,
+  MAX_PIPELINE_NODES,
+  MAX_PIPELINE_SIGNAL_TAG_LENGTH,
+  MAX_PIPELINE_SUBTITLE_LENGTH,
+  clampCameraView,
+  clampLabelDistance,
+  clampLabelFontSize,
+  clampNodePosition,
+  clampNodeSize,
+  clampRegion,
+  clampSpinSpeed,
+} from './constants'
 import { isGroupLabel, pruneGroupLabels } from './groupLabels'
 import { isEdgeKind } from './failover'
-import { isNodeKind } from './nodeFailover'
+import { normalizeIncidentSteps } from './incidents'
+import { isNodeKind, normalizeFailureIntervalRange } from './nodeFailover'
 import { isLineStyle, isPacketShape, normalizeEdges, normalizeNodes } from './links'
+import { MAX_ANIMATION_STOPS, clampAnimationDuration, clampAnimationStops } from './regionAnimation'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -27,6 +52,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isBoundedString(value: unknown, maxLength: number, allowEmpty = true): value is string {
+  return typeof value === 'string' && value.length <= maxLength && (allowEmpty || value.length > 0)
+}
+
+function isIdList(value: unknown, maxItems: number): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= maxItems &&
+    value.every((id) => isBoundedString(id, MAX_PIPELINE_ID_LENGTH, false))
+  )
+}
+
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length
 }
 
 export function isHexColor(value: unknown): value is string {
@@ -83,68 +124,74 @@ function isFlowDirection(value: unknown): value is FlowDirection {
 export function isNodeConfig(value: unknown): value is NodeConfig {
   if (!isRecord(value)) return false
   return (
-    typeof value.id === 'string' &&
-    typeof value.label === 'string' &&
-    typeof value.subtitle === 'string' &&
+    isBoundedString(value.id, MAX_PIPELINE_ID_LENGTH, false) &&
+    isBoundedString(value.label, MAX_PIPELINE_LABEL_LENGTH) &&
+    isBoundedString(value.subtitle, MAX_PIPELINE_SUBTITLE_LENGTH) &&
     isHexColor(value.color) &&
     isNodeShape(value.shape) &&
     (value.icon === undefined || isNodeIcon(value.icon)) &&
-    (value.nodeType === undefined || typeof value.nodeType === 'string') &&
+    (value.nodeType === undefined || isBoundedString(value.nodeType, MAX_PIPELINE_NODE_TYPE_LENGTH)) &&
     isVec3(value.position) &&
     (value.hasPulseRing === undefined || typeof value.hasPulseRing === 'boolean') &&
     (value.hasAlertRing === undefined || typeof value.hasAlertRing === 'boolean') &&
     (value.kind === undefined || isNodeKind(value.kind)) &&
-    (value.failoverFor === undefined || typeof value.failoverFor === 'string') &&
-    (value.failoverForIds === undefined ||
-      (Array.isArray(value.failoverForIds) && value.failoverForIds.every((id) => typeof id === 'string')))
+    (value.failoverFor === undefined || isBoundedString(value.failoverFor, MAX_PIPELINE_ID_LENGTH)) &&
+    (value.failoverForIds === undefined || isIdList(value.failoverForIds, MAX_PIPELINE_NODES))
   )
 }
 
 export function isEdgeConfig(value: unknown): value is EdgeConfig {
   if (!isRecord(value)) return false
   return (
-    typeof value.id === 'string' &&
-    typeof value.source === 'string' &&
-    typeof value.target === 'string' &&
+    isBoundedString(value.id, MAX_PIPELINE_ID_LENGTH, false) &&
+    isBoundedString(value.source, MAX_PIPELINE_ID_LENGTH) &&
+    isBoundedString(value.target, MAX_PIPELINE_ID_LENGTH) &&
     (value.source ? value.sourcePoint === undefined || isVec3(value.sourcePoint) : isVec3(value.sourcePoint)) &&
     (value.target ? value.targetPoint === undefined || isVec3(value.targetPoint) : isVec3(value.targetPoint)) &&
     isHexColor(value.color) &&
     (value.responseColor === undefined || isHexColor(value.responseColor)) &&
     isVec3(value.curveOffset) &&
     isFiniteNumber(value.packetSpeed) &&
-    typeof value.signalTag === 'string' &&
+    isBoundedString(value.signalTag, MAX_PIPELINE_SIGNAL_TAG_LENGTH) &&
     isFlowDirection(value.flowDirection) &&
     (value.lineWidth === undefined || isFiniteNumber(value.lineWidth)) &&
     (value.lineStyle === undefined || isLineStyle(value.lineStyle)) &&
     (value.packetSize === undefined || isFiniteNumber(value.packetSize)) &&
     (value.packetShape === undefined || isPacketShape(value.packetShape)) &&
     (value.kind === undefined || isEdgeKind(value.kind)) &&
-    (value.failoverFor === undefined || typeof value.failoverFor === 'string') &&
-    (value.failoverForIds === undefined ||
-      (Array.isArray(value.failoverForIds) && value.failoverForIds.every((id) => typeof id === 'string')))
+    (value.failoverFor === undefined || isBoundedString(value.failoverFor, MAX_PIPELINE_ID_LENGTH)) &&
+    (value.failoverForIds === undefined || isIdList(value.failoverForIds, MAX_PIPELINE_EDGES))
+  )
+}
+
+function isBoundedGroupLabel(value: unknown): value is GroupLabel {
+  return (
+    isGroupLabel(value) &&
+    isBoundedString(value.id, MAX_PIPELINE_ID_LENGTH, false) &&
+    isBoundedString(value.text, MAX_PIPELINE_LABEL_LENGTH) &&
+    isIdList(value.nodeIds, MAX_PIPELINE_NODES)
   )
 }
 
 function isIncidentStep(value: unknown): value is IncidentStep {
   if (!isRecord(value)) return false
   return (
-    typeof value.id === 'string' &&
-    typeof value.label === 'string' &&
+    isBoundedString(value.id, MAX_PIPELINE_ID_LENGTH, false) &&
+    isBoundedString(value.label, MAX_PIPELINE_LABEL_LENGTH) &&
     isFiniteNumber(value.holdSeconds) &&
     isTrafficMode(value.trafficMode) &&
     typeof value.alertActive === 'boolean' &&
-    (value.alertSourceId === null || typeof value.alertSourceId === 'string') &&
-    (value.alertTargetId === null || typeof value.alertTargetId === 'string') &&
-    Array.isArray(value.interruptedEdgeIds) &&
-    value.interruptedEdgeIds.every((id) => typeof id === 'string') &&
-    Array.isArray(value.failedNodeIds) &&
-    value.failedNodeIds.every((id) => typeof id === 'string')
+    (value.alertSourceId === null || isBoundedString(value.alertSourceId, MAX_PIPELINE_ID_LENGTH)) &&
+    (value.alertTargetId === null || isBoundedString(value.alertTargetId, MAX_PIPELINE_ID_LENGTH)) &&
+    isIdList(value.interruptedEdgeIds, MAX_PIPELINE_EDGES) &&
+    isIdList(value.failedNodeIds, MAX_PIPELINE_NODES)
   )
 }
 
 export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (!isRecord(value)) return false
   if (!Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false
+  if (value.nodes.length > MAX_PIPELINE_NODES || value.edges.length > MAX_PIPELINE_EDGES) return false
   if (!value.nodes.every(isNodeConfig) || !value.edges.every(isEdgeConfig)) return false
   if (value.backgroundColor !== undefined && !isHexColor(value.backgroundColor)) return false
   if (value.floorColor !== undefined && !isHexColor(value.floorColor)) return false
@@ -186,6 +233,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (
     value.animationStops !== undefined &&
     (!Array.isArray(value.animationStops) ||
+      value.animationStops.length > MAX_ANIMATION_STOPS ||
       !value.animationStops.every(
         (region) => typeof region === 'number' && Number.isInteger(region) && region >= 1 && region <= 9,
       ))
@@ -202,10 +250,18 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (value.trafficMode !== undefined && !isTrafficMode(value.trafficMode)) return false
   if (value.viewMode !== undefined && !isViewMode(value.viewMode)) return false
   if (value.alertActive !== undefined && typeof value.alertActive !== 'boolean') return false
-  if (value.alertSourceId !== undefined && value.alertSourceId !== null && typeof value.alertSourceId !== 'string') {
+  if (
+    value.alertSourceId !== undefined &&
+    value.alertSourceId !== null &&
+    !isBoundedString(value.alertSourceId, MAX_PIPELINE_ID_LENGTH)
+  ) {
     return false
   }
-  if (value.alertTargetId !== undefined && value.alertTargetId !== null && typeof value.alertTargetId !== 'string') {
+  if (
+    value.alertTargetId !== undefined &&
+    value.alertTargetId !== null &&
+    !isBoundedString(value.alertTargetId, MAX_PIPELINE_ID_LENGTH)
+  ) {
     return false
   }
   if (value.autoRotate !== undefined && typeof value.autoRotate !== 'boolean') return false
@@ -216,30 +272,34 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (
     value.selectedSignal !== undefined &&
     value.selectedSignal !== null &&
-    typeof value.selectedSignal !== 'string'
+    !isBoundedString(value.selectedSignal, MAX_PIPELINE_SIGNAL_TAG_LENGTH)
   ) {
     return false
   }
   if (
     value.interruptedEdgeIds !== undefined &&
-    (!Array.isArray(value.interruptedEdgeIds) || !value.interruptedEdgeIds.every((id) => typeof id === 'string'))
+    !isIdList(value.interruptedEdgeIds, MAX_PIPELINE_EDGES)
   ) {
     return false
   }
   if (
     value.interruptEdgeId !== undefined &&
     value.interruptEdgeId !== null &&
-    typeof value.interruptEdgeId !== 'string'
+    !isBoundedString(value.interruptEdgeId, MAX_PIPELINE_ID_LENGTH)
   ) {
     return false
   }
   if (
     value.failedNodeIds !== undefined &&
-    (!Array.isArray(value.failedNodeIds) || !value.failedNodeIds.every((id) => typeof id === 'string'))
+    !isIdList(value.failedNodeIds, MAX_PIPELINE_NODES)
   ) {
     return false
   }
-  if (value.failNodeId !== undefined && value.failNodeId !== null && typeof value.failNodeId !== 'string') {
+  if (
+    value.failNodeId !== undefined &&
+    value.failNodeId !== null &&
+    !isBoundedString(value.failNodeId, MAX_PIPELINE_ID_LENGTH)
+  ) {
     return false
   }
   if (value.randomFailures !== undefined && typeof value.randomFailures !== 'boolean') return false
@@ -247,7 +307,9 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (value.randomNodeFailures !== undefined && typeof value.randomNodeFailures !== 'boolean') return false
   if (
     value.incidentSteps !== undefined &&
-    (!Array.isArray(value.incidentSteps) || !value.incidentSteps.every(isIncidentStep))
+    (!Array.isArray(value.incidentSteps) ||
+      value.incidentSteps.length > MAX_PIPELINE_INCIDENT_STEPS ||
+      !value.incidentSteps.every(isIncidentStep))
   ) {
     return false
   }
@@ -263,7 +325,12 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   ) {
     return false
   }
-  if (value.groupLabels !== undefined && (!Array.isArray(value.groupLabels) || !value.groupLabels.every(isGroupLabel))) {
+  if (
+    value.groupLabels !== undefined &&
+    (!Array.isArray(value.groupLabels) ||
+      value.groupLabels.length > MAX_PIPELINE_GROUP_LABELS ||
+      !value.groupLabels.every(isBoundedGroupLabel))
+  ) {
     return false
   }
 
@@ -281,32 +348,105 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   return true
 }
 
+function importedNode(node: NodeConfig, nodeSize: number): NodeConfig {
+  return {
+    id: node.id,
+    label: node.label,
+    subtitle: node.subtitle,
+    color: node.color,
+    shape: node.shape,
+    ...(node.icon ? { icon: node.icon } : {}),
+    ...(node.nodeType !== undefined ? { nodeType: node.nodeType } : {}),
+    position: clampNodePosition(node.position, nodeSize),
+    ...(node.hasPulseRing !== undefined ? { hasPulseRing: node.hasPulseRing } : {}),
+    ...(node.hasAlertRing !== undefined ? { hasAlertRing: node.hasAlertRing } : {}),
+    ...(node.kind !== undefined ? { kind: node.kind } : {}),
+    ...(node.failoverFor !== undefined ? { failoverFor: node.failoverFor } : {}),
+    ...(node.failoverForIds !== undefined ? { failoverForIds: [...node.failoverForIds] } : {}),
+  }
+}
+
+function importedEdge(edge: EdgeConfig): EdgeConfig {
+  return {
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    ...(edge.sourcePoint ? { sourcePoint: [...edge.sourcePoint] as Vec3 } : {}),
+    ...(edge.targetPoint ? { targetPoint: [...edge.targetPoint] as Vec3 } : {}),
+    color: edge.color,
+    ...(edge.responseColor !== undefined ? { responseColor: edge.responseColor } : {}),
+    curveOffset: [...edge.curveOffset] as Vec3,
+    packetSpeed: edge.packetSpeed,
+    signalTag: edge.signalTag,
+    flowDirection: edge.flowDirection,
+    ...(edge.lineWidth !== undefined ? { lineWidth: edge.lineWidth } : {}),
+    ...(edge.lineStyle !== undefined ? { lineStyle: edge.lineStyle } : {}),
+    ...(edge.packetSize !== undefined ? { packetSize: edge.packetSize } : {}),
+    ...(edge.packetShape !== undefined ? { packetShape: edge.packetShape } : {}),
+    ...(edge.kind !== undefined ? { kind: edge.kind } : {}),
+    ...(edge.failoverFor !== undefined ? { failoverFor: edge.failoverFor } : {}),
+    ...(edge.failoverForIds !== undefined ? { failoverForIds: [...edge.failoverForIds] } : {}),
+  }
+}
+
+function importedIncidentStep(step: IncidentStep): IncidentStep {
+  return {
+    id: step.id,
+    label: step.label,
+    holdSeconds: step.holdSeconds,
+    trafficMode: step.trafficMode,
+    alertActive: step.alertActive,
+    alertSourceId: step.alertSourceId,
+    alertTargetId: step.alertTargetId,
+    interruptedEdgeIds: [...step.interruptedEdgeIds],
+    failedNodeIds: [...step.failedNodeIds],
+  }
+}
+
 export function parsePipelineJson(raw: string): PipelineSnapshot {
+  if (utf8ByteLength(raw) > MAX_IMPORT_BYTES) {
+    throw new Error('JSON file is too large. Use a file under 1 MB.')
+  }
   const parsed: unknown = JSON.parse(raw)
+  if (isRecord(parsed) && Array.isArray(parsed.nodes) && parsed.nodes.length > MAX_PIPELINE_NODES) {
+    throw new Error(`JSON can include at most ${MAX_PIPELINE_NODES} nodes.`)
+  }
+  if (isRecord(parsed) && Array.isArray(parsed.edges) && parsed.edges.length > MAX_PIPELINE_EDGES) {
+    throw new Error(`JSON can include at most ${MAX_PIPELINE_EDGES} edges.`)
+  }
   if (isPipelineSnapshot(parsed)) {
+    const nodeSize = parsed.nodeSize === undefined ? DEFAULT_NODE_SIZE : clampNodeSize(parsed.nodeSize)
+    const labelFontSize =
+      parsed.labelFontSize === undefined ? undefined : clampLabelFontSize(parsed.labelFontSize)
+    const failureRange =
+      parsed.failureIntervalMin === undefined && parsed.failureIntervalMax === undefined
+        ? null
+        : normalizeFailureIntervalRange(parsed.failureIntervalMin, parsed.failureIntervalMax)
+    const nodes = normalizeNodes(parsed.nodes.map((node) => importedNode(node, nodeSize)))
     return {
-      nodes: normalizeNodes(parsed.nodes),
-      edges: normalizeEdges(parsed.edges),
-      groupLabels: pruneGroupLabels(parsed.groupLabels ?? [], parsed.nodes, {
-        color: parsed.labelColor ?? '#EDE6D9',
-        fontSize: parsed.labelFontSize ?? 10,
+      nodes,
+      edges: normalizeEdges(parsed.edges.map(importedEdge)),
+      groupLabels: pruneGroupLabels(parsed.groupLabels ?? [], nodes, {
+        color: parsed.labelColor ?? DEFAULT_LABEL_COLOR,
+        fontSize: labelFontSize ?? DEFAULT_LABEL_FONT_SIZE,
       }),
       backgroundColor: parsed.backgroundColor,
       floorColor: parsed.floorColor,
       labelColor: parsed.labelColor,
-      labelFontSize: parsed.labelFontSize,
-      labelDistance: parsed.labelDistance,
-      nodeSize: parsed.nodeSize,
+      labelFontSize,
+      labelDistance: parsed.labelDistance === undefined ? undefined : clampLabelDistance(parsed.labelDistance),
+      nodeSize: parsed.nodeSize === undefined ? undefined : nodeSize,
       themeWindow: parsed.themeWindow,
       themePanel: parsed.themePanel,
       themeAccent: parsed.themeAccent,
-      spinSpeed: parsed.spinSpeed,
-      nodeSpinSpeed: parsed.nodeSpinSpeed,
-      cameraView: parsed.cameraView,
-      activeRegion: parsed.activeRegion,
-      animationStops: parsed.animationStops,
+      spinSpeed: parsed.spinSpeed === undefined ? undefined : clampSpinSpeed(parsed.spinSpeed),
+      nodeSpinSpeed: parsed.nodeSpinSpeed === undefined ? undefined : clampSpinSpeed(parsed.nodeSpinSpeed),
+      cameraView: parsed.cameraView ? clampCameraView(parsed.cameraView) : parsed.cameraView,
+      activeRegion: parsed.activeRegion === undefined ? undefined : clampRegion(parsed.activeRegion),
+      animationStops: parsed.animationStops === undefined ? undefined : clampAnimationStops(parsed.animationStops),
       animationLoop: parsed.animationLoop,
-      animationDuration: parsed.animationDuration,
+      animationDuration:
+        parsed.animationDuration === undefined ? undefined : clampAnimationDuration(parsed.animationDuration),
       trafficMode: parsed.trafficMode,
       viewMode: parsed.viewMode,
       alertActive: parsed.alertActive,
@@ -318,16 +458,18 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       spacingGuides: parsed.spacingGuides,
       lockZAxis: parsed.lockZAxis,
       selectedSignal: parsed.selectedSignal,
-      interruptedEdgeIds: parsed.interruptedEdgeIds,
+      interruptedEdgeIds: parsed.interruptedEdgeIds ? [...parsed.interruptedEdgeIds] : undefined,
       interruptEdgeId: parsed.interruptEdgeId,
-      failedNodeIds: parsed.failedNodeIds,
+      failedNodeIds: parsed.failedNodeIds ? [...parsed.failedNodeIds] : undefined,
       failNodeId: parsed.failNodeId,
       randomFailures: parsed.randomFailures,
       randomInterrupts: parsed.randomInterrupts ?? parsed.randomFailures,
       randomNodeFailures: parsed.randomNodeFailures,
-      failureIntervalMin: parsed.failureIntervalMin,
-      failureIntervalMax: parsed.failureIntervalMax,
-      incidentSteps: parsed.incidentSteps,
+      failureIntervalMin: failureRange?.failureIntervalMin,
+      failureIntervalMax: failureRange?.failureIntervalMax,
+      incidentSteps: parsed.incidentSteps
+        ? normalizeIncidentSteps(parsed.incidentSteps.map(importedIncidentStep))
+        : undefined,
     }
   }
 

@@ -8,6 +8,8 @@ import type { PipelineSceneHandle } from './PipelineScene3D'
 
 const idleButton =
   'inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-border)] bg-transparent px-2 py-1 font-mono text-[10px] text-[var(--theme-text)]'
+const activeButton =
+  'inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--theme-accent)] bg-transparent px-2 py-1 font-mono text-[10px] text-[var(--theme-accent)]'
 
 function ToolbarGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -94,7 +96,8 @@ export function ControlBar({ sceneRef }: { sceneRef: RefObject<PipelineSceneHand
               <button
                 type="button"
                 onClick={toggleEditMode}
-                className={`${idleButton} ${editMode ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]' : ''}`}
+                aria-pressed={editMode}
+                className={editMode ? activeButton : idleButton}
               >
                 <PanelRight size={12} />
                 Edit Mode

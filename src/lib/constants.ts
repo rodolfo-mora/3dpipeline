@@ -178,8 +178,21 @@ export const MAX_LINE_WIDTH = 0.09
 export const DEFAULT_PACKET_SIZE = 0.055
 export const MIN_PACKET_SIZE = 0.02
 export const MAX_PACKET_SIZE = 0.18
+export const DEFAULT_PACKET_SPEED = 0.35
+export const MIN_PACKET_SPEED = 0.05
+export const MAX_PACKET_SPEED = 1.5
 export const DEFAULT_LINE_STYLE = 'solid'
 export const DEFAULT_PACKET_SHAPE = 'sphere'
+export const MAX_IMPORT_BYTES = 1_000_000
+export const MAX_PIPELINE_NODES = 256
+export const MAX_PIPELINE_EDGES = 512
+export const MAX_PIPELINE_GROUP_LABELS = 128
+export const MAX_PIPELINE_INCIDENT_STEPS = 40
+export const MAX_PIPELINE_ID_LENGTH = 80
+export const MAX_PIPELINE_LABEL_LENGTH = 200
+export const MAX_PIPELINE_SUBTITLE_LENGTH = 200
+export const MAX_PIPELINE_NODE_TYPE_LENGTH = 80
+export const MAX_PIPELINE_SIGNAL_TAG_LENGTH = 80
 
 export function clampLineWidth(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_LINE_WIDTH
@@ -189,6 +202,11 @@ export function clampLineWidth(value: number): number {
 export function clampPacketSize(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_PACKET_SIZE
   return Math.min(MAX_PACKET_SIZE, Math.max(MIN_PACKET_SIZE, value))
+}
+
+export function clampPacketSpeed(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_PACKET_SPEED
+  return Math.min(MAX_PACKET_SPEED, Math.max(MIN_PACKET_SPEED, value))
 }
 export const RECORD_FPS = 30
 export const GIF_FPS = 10

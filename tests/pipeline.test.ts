@@ -7,6 +7,8 @@ import { alignNodes, distributeNodes } from '../src/lib/layout.ts'
 import { failoverNodeIsActive, normalizeNodeFailoverFields, watchedIds } from '../src/lib/nodeFailover.ts'
 import { searchTopology } from '../src/lib/search.ts'
 import { topologyToSvg } from '../src/lib/svgExport.ts'
+import { MAX_IMPORT_BYTES, MAX_PIPELINE_NODES } from '../src/lib/constants.ts'
+import { parsePipelineJson } from '../src/lib/validation.ts'
 import type { EdgeConfig, NodeConfig } from '../src/types/pipeline.ts'
 
 function node(id: string, x: number, z: number, extra: Partial<NodeConfig> = {}): NodeConfig {
@@ -91,4 +93,33 @@ test('incident steps and search stay usable', () => {
   assert.equal(hits[0]?.id, 'k')
   const svg = topologyToSvg([node('a', 0, 0)], [], [], { backgroundColor: '#070c0e', labelColor: '#EDE6D9' })
   assert.match(svg, /<svg /)
+})
+
+function topologyJson(nodes: NodeConfig[], edges: EdgeConfig[], extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({ nodes, edges, ...extra })
+}
+
+test('import JSON clamps packet speed and drops unknown fields', () => {
+  const snapshot = parsePipelineJson(
+    topologyJson(
+      [{ ...node('a', 90, 0), extra: 'drop-me' } as NodeConfig],
+      [edge('ab', 'a', 'a', { packetSpeed: 40 })],
+      { spinSpeed: 99, packetBomb: true },
+    ),
+  )
+  assert.equal(snapshot.nodes[0]?.position[0], 48)
+  assert.equal(snapshot.edges[0]?.packetSpeed, 1.5)
+  assert.equal(snapshot.spinSpeed, 3)
+  assert.equal('extra' in (snapshot.nodes[0] ?? {}), false)
+  assert.equal('packetBomb' in snapshot, false)
+})
+
+test('import JSON rejects oversized files, graphs, and labels', () => {
+  assert.throws(() => parsePipelineJson(`{"nodes":[],"edges":[],"pad":"${'x'.repeat(MAX_IMPORT_BYTES)}"}`), /too large/)
+  const nodes = Array.from({ length: MAX_PIPELINE_NODES + 1 }, (_, index) => node(`n${index}`, 0, 0))
+  assert.throws(() => parsePipelineJson(topologyJson(nodes, [])), /at most 256 nodes/)
+  assert.throws(
+    () => parsePipelineJson(topologyJson([node('a', 0, 0, { label: 'L'.repeat(201) })], [])),
+    /valid nodes and edges/,
+  )
 })

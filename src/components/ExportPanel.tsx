@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type RefObject } from 'r
 import { animationDurationSeconds } from '../lib/regionAnimation'
 import { isRecordingAborted } from '../lib/sceneRecord'
 import { topologyToSvg } from '../lib/svgExport'
+import { MAX_IMPORT_BYTES } from '../lib/constants'
 import { parsePipelineJson } from '../lib/validation'
 import { usePipelineStore } from '../store/usePipelineStore'
 import type { ExportFormat } from '../types/pipeline'
@@ -68,6 +69,10 @@ export function ExportPanel({ sceneRef }: ExportPanelProps) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    if (file.size > MAX_IMPORT_BYTES) {
+      setToast('JSON file is too large. Use a file under 1 MB.')
+      return
+    }
     try {
       const text = await file.text()
       importSnapshot(parsePipelineJson(text))

@@ -5,6 +5,7 @@ import {
   DEFAULT_PACKET_SIZE,
   clampLineWidth,
   clampPacketSize,
+  clampPacketSpeed,
 } from './constants'
 import { normalizeEdgeGeometry } from './edgeGeometry'
 import { isEdgeKind, normalizeFailoverFields } from './failover'
@@ -48,6 +49,7 @@ export function normalizeEdge(edge: EdgeConfig): EdgeConfig {
     lineStyle: edgeLineStyle(edge),
     packetSize: edgePacketSize(edge),
     packetShape: edgePacketShape(edge),
+    packetSpeed: clampPacketSpeed(edge.packetSpeed),
   })
 }
 
