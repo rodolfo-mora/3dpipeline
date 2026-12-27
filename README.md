@@ -30,6 +30,36 @@ Then open [http://localhost:8080](http://localhost:8080).
 
 The image builds the Vite app and serves it with the SQLite API. Saved pipelines persist in the `pipeline-data` volume. Stop it with `docker compose down`.
 
+SQLite is the default. To use the MySQL service from the same Compose file:
+
+```bash
+DATABASE_CLIENT=mysql docker compose --profile mysql up --build
+```
+
+You can also point the API at a hosted MySQL database:
+
+```bash
+DATABASE_CLIENT=mysql MYSQL_HOST=db.example.com MYSQL_USER=pipeline MYSQL_PASSWORD=secret MYSQL_DATABASE=pipelines npm run dev:api
+```
+
+`DATABASE_URL=mysql://pipeline:secret@db.example.com:3306/pipelines` works as well. Leave `DATABASE_CLIENT` unset to keep SQLite at `data/pipelines.db`, or set `DATABASE_PATH` to move that file.
+
+## Run with Helm
+
+```bash
+helm upgrade --install pipeline ./helm/pipeline-3d
+```
+
+The chart uses SQLite and a persistent volume by default. To run MySQL in the cluster:
+
+```bash
+helm upgrade --install pipeline ./helm/pipeline-3d \
+  --set database.client=mysql \
+  --set database.mysql.deploy=true
+```
+
+To use a hosted MySQL database, set `database.client=mysql` and `database.mysql.host`, plus the database name, user, and password. `database.mysql.existingSecret` can supply `mysql-password` and `mysql-root-password`.
+
 ## Using the app
 
 - **2D view** switches the same topology to a flat top-down diagram. Nodes keep their X/Z layout and are drawn as the silhouette of their assigned shape. Dragging a node in 2D moves it in the 3D scene as well. **3D view** returns to the orbit scene. The choice is saved with the session and with named topologies.
@@ -55,7 +85,7 @@ The image builds the Vite app and serves it with the SQLite API. Saved pipelines
 - **Save** in the editor shows the current topology name in the editor header when one is open. Type a name, then **Save**. **Save as new** stores another copy, including the background wall color, floor color, label color, label size, label distance, node size, window theme, labels, camera view, active region, animation path, animation length, 2D or 3D view, spin speed, node spin speed, traffic, alerts, alert source and destination, scene spin, node spin, snap to grid, spacing guides, Z lock, random interrupts, random node failures, incident steps, interrupt interval, and signal filter. Each save also keeps a version. **Restore** on a version loads that snapshot back into the saved topology. Click a saved name to load it. Use **Delete** on a saved row, or **Delete** beside Save for the open topology, then confirm. Preset graphs are listed as buttons in the same panel. Loading a preset graph keeps the editor open and leaves the current camera in place.
 - **Share** on a saved topology creates a random embed URL. **Rotate link** issues a new URL and **Revoke link** turns the current URL off. Open that URL, or paste the iframe snippet into another site, to show the canvas with flyover **Play** / **Stop**, a **Regions** pad that flies the camera to another region, **2D view** / **3D view** to switch the diagram, signal filters, traffic and alert controls, and **Start spin** / **Stop spin** plus **Spin nodes** / **Stop node spin**. The embed names any interrupted vector and any failed node. If **Random interrupts** or **Random node failures** was on when the topology was saved, the embed keeps running that timer. If incident steps were saved, the embed can play that sequence. The embed can orbit, pan, and zoom, and it does not open the editor or change the topology. Save a path with at least two regions before sharing if the flyover should play. Updating the saved topology updates what the same URL shows.
 
-The current topology, background wall color, floor color, label text color, label size, label distance, node size, window theme, editor width, toolbar visibility, active region, animation path, animation length, spin speed, node spin speed, camera view, 2D or 3D view, and session controls (edit mode, traffic, alerts, alert source and destination, interrupted vectors, failed nodes, random interrupts, random node failures, incident steps, interrupt interval, scene spin, node spin, snap to grid, spacing guides, Z lock, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in the SQLite database at `data/pipelines.db`. Listing, loading, saving, and deleting those pipelines requires a login session. Share URLs use a random token on `/embed/<token>` and load that saved snapshot from `/api/shares/<token>` without a login. Reset restores the default view and controls along with the Observability Pipeline. Run `npm test` for the automated checks.
+The current topology, background wall color, floor color, label text color, label size, label distance, node size, window theme, editor width, toolbar visibility, active region, animation path, animation length, spin speed, node spin speed, camera view, 2D or 3D view, and session controls (edit mode, traffic, alerts, alert source and destination, interrupted vectors, failed nodes, random interrupts, random node failures, incident steps, interrupt interval, scene spin, node spin, snap to grid, spacing guides, Z lock, and signal filter) are saved to `localStorage` automatically. Named pipelines are saved in SQLite at `data/pipelines.db` by default, or in MySQL when `DATABASE_CLIENT=mysql`. Listing, loading, saving, and deleting those pipelines requires a login session. Share URLs use a random token on `/embed/<token>` and load that saved snapshot from `/api/shares/<token>` without a login. Reset restores the default view and controls along with the Observability Pipeline. Run `npm test` for the automated checks.
 
 ## Customize or export presets as JSON
 

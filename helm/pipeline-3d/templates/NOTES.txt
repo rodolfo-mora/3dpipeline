@@ -1,0 +1,13 @@
+3D Pipeline is available inside the cluster at {{ include "pipeline-3d.fullname" . }}:{{ .Values.service.port }}.
+
+Database: {{ .Values.database.client }}
+{{- if eq .Values.database.client "sqlite" }}
+SQLite file: /data/pipelines.db
+{{- else if .Values.database.mysql.deploy }}
+MySQL service: {{ include "pipeline-3d.mysqlName" . }}:3306
+{{- else }}
+MySQL host: {{ .Values.database.mysql.host }}
+{{- end }}
+
+Port-forward:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "pipeline-3d.fullname" . }} 8080:{{ .Values.service.port }}

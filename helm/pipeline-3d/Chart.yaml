@@ -1,0 +1,6 @@
+apiVersion: v2
+name: pipeline-3d
+description: 3D Pipeline visualizer with SQLite by default and optional MySQL
+type: application
+version: 0.1.0
+appVersion: "0.0.0"

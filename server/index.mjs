@@ -1,80 +1,17 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdirSync, createReadStream, existsSync, statSync } from 'node:fs'
-import { dirname, extname, join, normalize, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { extname, join, normalize, resolve } from 'node:path'
+import { createPipelineStore } from './store.mjs'
+
 const PORT = Number(process.env.PORT ?? 8787)
-const DATABASE_PATH = process.env.DATABASE_PATH ?? resolve('data/pipelines.db')
 const STATIC_DIR = process.env.STATIC_DIR ? resolve(process.env.STATIC_DIR) : null
 const MAX_BODY_BYTES = 1_000_000
 const PIPELINE_PASSWORD = process.env.PIPELINE_PASSWORD ?? 'pipeline'
 const SESSION_COOKIE = 'pipeline_session'
 const SESSION_MAX_AGE = 60 * 60 * 24 * 7
-const MAX_VERSIONS = 40
 const sessions = new Map()
-
-mkdirSync(dirname(DATABASE_PATH), { recursive: true })
-
-const db = new DatabaseSync(DATABASE_PATH)
-db.exec(`
-  CREATE TABLE IF NOT EXISTS pipelines (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    snapshot TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  )
-`)
-
-const pipelineColumns = db.prepare('PRAGMA table_info(pipelines)').all()
-if (!pipelineColumns.some((column) => column.name === 'share_token')) {
-  db.exec('ALTER TABLE pipelines ADD COLUMN share_token TEXT')
-}
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS pipelines_share_token ON pipelines(share_token)')
-db.exec(`
-  CREATE TABLE IF NOT EXISTS pipeline_versions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    pipeline_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    snapshot TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  )
-`)
-
-const listPipelines = db.prepare(
-  'SELECT id, name, share_token AS shareToken, created_at AS createdAt, updated_at AS updatedAt FROM pipelines ORDER BY updated_at DESC',
-)
-const getPipeline = db.prepare(
-  'SELECT id, name, snapshot, share_token AS shareToken, created_at AS createdAt, updated_at AS updatedAt FROM pipelines WHERE id = ?',
-)
-const getPipelineByShare = db.prepare(
-  'SELECT id, name, snapshot, share_token AS shareToken, created_at AS createdAt, updated_at AS updatedAt FROM pipelines WHERE share_token = ?',
-)
-const setShareToken = db.prepare('UPDATE pipelines SET share_token = ? WHERE id = ?')
-const insertPipeline = db.prepare(
-  'INSERT INTO pipelines (id, name, snapshot, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-)
-const updatePipeline = db.prepare(
-  'UPDATE pipelines SET name = ?, snapshot = ?, updated_at = ? WHERE id = ?',
-)
-const deletePipeline = db.prepare('DELETE FROM pipelines WHERE id = ?')
-const insertVersion = db.prepare(
-  'INSERT INTO pipeline_versions (pipeline_id, name, snapshot, created_at) VALUES (?, ?, ?, ?)',
-)
-const listVersions = db.prepare(
-  'SELECT id, name, created_at AS createdAt FROM pipeline_versions WHERE pipeline_id = ? ORDER BY id DESC',
-)
-const getVersion = db.prepare(
-  'SELECT id, pipeline_id AS pipelineId, name, snapshot, created_at AS createdAt FROM pipeline_versions WHERE id = ? AND pipeline_id = ?',
-)
-const pruneVersions = db.prepare(`
-  DELETE FROM pipeline_versions
-  WHERE pipeline_id = ?
-    AND id NOT IN (
-      SELECT id FROM pipeline_versions WHERE pipeline_id = ? ORDER BY id DESC LIMIT ${MAX_VERSIONS}
-    )
-`)
-const deleteVersions = db.prepare('DELETE FROM pipeline_versions WHERE pipeline_id = ?')
+const store = await createPipelineStore()
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -140,9 +77,9 @@ function sessionCookie(token, maxAge = SESSION_MAX_AGE) {
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`
 }
 
-function saveVersion(id, name, snapshot, createdAt) {
-  insertVersion.run(id, name, typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot), createdAt)
-  pruneVersions.run(id, id)
+async function saveVersion(id, name, snapshot, createdAt) {
+  await store.insertVersion(id, name, typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot), createdAt)
+  await store.pruneVersions(id)
 }
 
 function requireAuth(req, res) {
@@ -189,10 +126,10 @@ function createShareToken() {
   return randomBytes(18).toString('base64url')
 }
 
-function uniqueShareToken() {
+async function uniqueShareToken() {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const token = createShareToken()
-    if (!getPipelineByShare.get(token)) return token
+    if (!(await store.getPipelineByShare(token))) return token
   }
   throw new Error('Could not create a share token.')
 }
@@ -263,7 +200,7 @@ async function handleApi(req, res, url) {
   const shareMatch = url.pathname.match(/^\/api\/shares\/([^/]+)$/)
   if (req.method === 'GET' && shareMatch) {
     const token = decodeURIComponent(shareMatch[1])
-    const row = getPipelineByShare.get(token)
+    const row = await store.getPipelineByShare(token)
     if (!row) {
       sendJson(res, 404, { error: 'Shared pipeline not found.' })
       return
@@ -275,39 +212,39 @@ async function handleApi(req, res, url) {
   if (url.pathname.startsWith('/api/pipelines') && !requireAuth(req, res)) return
 
   if (req.method === 'GET' && url.pathname === '/api/pipelines') {
-    sendJson(res, 200, { pipelines: listPipelines.all().map(toPipelineSummary) })
+    sendJson(res, 200, { pipelines: (await store.listPipelines()).map(toPipelineSummary) })
     return
   }
 
   const shareCreateMatch = url.pathname.match(/^\/api\/pipelines\/([^/]+)\/share$/)
   if (shareCreateMatch && (req.method === 'POST' || req.method === 'DELETE')) {
     const id = decodeURIComponent(shareCreateMatch[1])
-    const existing = getPipeline.get(id)
+    const existing = await store.getPipeline(id)
     if (!existing) {
       sendJson(res, 404, { error: 'Pipeline not found.' })
       return
     }
     if (req.method === 'DELETE') {
-      setShareToken.run(null, id)
-      sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
+      await store.setShareToken(null, id)
+      sendJson(res, 200, toPipelineRecord(await store.getPipeline(id)))
       return
     }
     const body = JSON.parse((await readBody(req)) || '{}')
     if (body.rotate === true || !existing.shareToken) {
-      setShareToken.run(uniqueShareToken(), id)
+      await store.setShareToken(await uniqueShareToken(), id)
     }
-    sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
+    sendJson(res, 200, toPipelineRecord(await store.getPipeline(id)))
     return
   }
 
   const versionsMatch = url.pathname.match(/^\/api\/pipelines\/([^/]+)\/versions$/)
   if (req.method === 'GET' && versionsMatch) {
     const id = decodeURIComponent(versionsMatch[1])
-    if (!getPipeline.get(id)) {
+    if (!(await store.getPipeline(id))) {
       sendJson(res, 404, { error: 'Pipeline not found.' })
       return
     }
-    sendJson(res, 200, { versions: listVersions.all(id) })
+    sendJson(res, 200, { versions: await store.listVersions(id) })
     return
   }
 
@@ -315,23 +252,23 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && restoreMatch) {
     const id = decodeURIComponent(restoreMatch[1])
     const versionId = Number(restoreMatch[2])
-    const existing = getPipeline.get(id)
-    const version = getVersion.get(versionId, id)
+    const existing = await store.getPipeline(id)
+    const version = await store.getVersion(versionId, id)
     if (!existing || !version) {
       sendJson(res, 404, { error: 'Pipeline version not found.' })
       return
     }
     const now = new Date().toISOString()
-    updatePipeline.run(version.name, version.snapshot, now, id)
-    saveVersion(id, version.name, version.snapshot, now)
-    sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
+    await store.updatePipeline(version.name, version.snapshot, now, id)
+    await saveVersion(id, version.name, version.snapshot, now)
+    sendJson(res, 200, toPipelineRecord(await store.getPipeline(id)))
     return
   }
 
   const match = url.pathname.match(/^\/api\/pipelines\/([^/]+)$/)
 
   if (req.method === 'GET' && match) {
-    const row = getPipeline.get(decodeURIComponent(match[1]))
+    const row = await store.getPipeline(decodeURIComponent(match[1]))
     if (!row) {
       sendJson(res, 404, { error: 'Pipeline not found.' })
       return
@@ -349,15 +286,15 @@ async function handleApi(req, res, url) {
     const now = new Date().toISOString()
     const id = createId()
     const snapshot = JSON.stringify(body.snapshot)
-    insertPipeline.run(id, body.name.trim(), snapshot, now, now)
-    saveVersion(id, body.name.trim(), snapshot, now)
-    sendJson(res, 201, toPipelineRecord(getPipeline.get(id)))
+    await store.insertPipeline(id, body.name.trim(), snapshot, now, now)
+    await saveVersion(id, body.name.trim(), snapshot, now)
+    sendJson(res, 201, toPipelineRecord(await store.getPipeline(id)))
     return
   }
 
   if (req.method === 'PUT' && match) {
     const id = decodeURIComponent(match[1])
-    const existing = getPipeline.get(id)
+    const existing = await store.getPipeline(id)
     if (!existing) {
       sendJson(res, 404, { error: 'Pipeline not found.' })
       return
@@ -371,20 +308,20 @@ async function handleApi(req, res, url) {
     }
     const now = new Date().toISOString()
     const encoded = JSON.stringify(snapshot)
-    updatePipeline.run(name.trim(), encoded, now, id)
-    saveVersion(id, name.trim(), encoded, now)
-    sendJson(res, 200, toPipelineRecord(getPipeline.get(id)))
+    await store.updatePipeline(name.trim(), encoded, now, id)
+    await saveVersion(id, name.trim(), encoded, now)
+    sendJson(res, 200, toPipelineRecord(await store.getPipeline(id)))
     return
   }
 
   if (req.method === 'DELETE' && match) {
     const id = decodeURIComponent(match[1])
-    const result = deletePipeline.run(id)
-    if (result.changes === 0) {
+    const changes = await store.deletePipeline(id)
+    if (changes === 0) {
       sendJson(res, 404, { error: 'Pipeline not found.' })
       return
     }
-    deleteVersions.run(id)
+    await store.deleteVersions(id)
     sendJson(res, 200, { ok: true })
     return
   }
@@ -446,5 +383,5 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   const mode = STATIC_DIR ? `serving ${STATIC_DIR}` : 'API only'
   console.log(`Pipeline DB listening on ${PORT} (${mode})`)
-  console.log(`SQLite database: ${DATABASE_PATH}`)
+  console.log(`${store.client === 'mysql' ? 'MySQL' : 'SQLite'} database: ${store.description}`)
 })

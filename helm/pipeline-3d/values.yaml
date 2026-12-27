@@ -1,0 +1,42 @@
+replicaCount: 1
+
+image:
+  repository: pipeline-3d-visualizer
+  pullPolicy: IfNotPresent
+  tag: latest
+
+service:
+  type: ClusterIP
+  port: 8080
+
+pipelinePassword: pipeline
+
+database:
+  # sqlite keeps a local file on a volume. mysql uses MYSQL_* or an in-cluster MySQL.
+  client: sqlite
+  sqlite:
+    persistence:
+      enabled: true
+      size: 1Gi
+      storageClass: ""
+  mysql:
+    # Set deploy to true to run MySQL in the cluster. Otherwise set host for a hosted database.
+    deploy: false
+    host: ""
+    port: 3306
+    database: pipelines
+    user: pipeline
+    password: pipeline
+    existingSecret: ""
+    persistence:
+      enabled: true
+      size: 2Gi
+      storageClass: ""
+
+ingress:
+  enabled: false
+  className: ""
+  host: pipeline.local
+  tls: []
+
+resources: {}

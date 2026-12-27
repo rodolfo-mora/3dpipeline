@@ -1,0 +1,95 @@
+{{- if and (eq .Values.database.client "mysql") .Values.database.mysql.deploy }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pipeline-3d.mysqlName" . }}
+  labels:
+    {{- include "pipeline-3d.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mysql
+spec:
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: mysql
+  selector:
+    {{- include "pipeline-3d.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: mysql
+---
+{{- if .Values.database.mysql.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "pipeline-3d.mysqlName" . }}
+  labels:
+    {{- include "pipeline-3d.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mysql
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.database.mysql.persistence.size }}
+  {{- if .Values.database.mysql.persistence.storageClass }}
+  storageClassName: {{ .Values.database.mysql.persistence.storageClass | quote }}
+  {{- end }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pipeline-3d.mysqlName" . }}
+  labels:
+    {{- include "pipeline-3d.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mysql
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "pipeline-3d.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mysql
+  template:
+    metadata:
+      labels:
+        {{- include "pipeline-3d.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          ports:
+            - name: mysql
+              containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: {{ .Values.database.mysql.database | quote }}
+            - name: MYSQL_USER
+              value: {{ .Values.database.mysql.user | quote }}
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pipeline-3d.mysqlSecretName" . }}
+                  key: mysql-password
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pipeline-3d.mysqlSecretName" . }}
+                  key: mysql-root-password
+          readinessProbe:
+            exec:
+              command: ["mysqladmin", "ping", "-h", "127.0.0.1"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          volumeMounts:
+            - name: mysql
+              mountPath: /var/lib/mysql
+      volumes:
+        - name: mysql
+          {{- if .Values.database.mysql.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "pipeline-3d.mysqlName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+{{- end }}

@@ -14,10 +14,13 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=8080
+ENV DATABASE_CLIENT=sqlite
 ENV DATABASE_PATH=/data/pipelines.db
 ENV STATIC_DIR=/app/dist
 
-COPY package.json ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
 COPY --from=build /app/dist ./dist
 COPY server ./server
 

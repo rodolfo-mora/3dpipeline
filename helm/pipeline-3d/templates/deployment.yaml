@@ -1,0 +1,91 @@
+{{- if and (eq .Values.database.client "sqlite") (gt (int .Values.replicaCount) 1) }}
+{{- fail "SQLite requires replicaCount 1. Switch database.client to mysql for multiple replicas." }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pipeline-3d.fullname" . }}
+  labels:
+    {{- include "pipeline-3d.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if eq .Values.database.client "sqlite" }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "pipeline-3d.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pipeline-3d.selectorLabels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: visualizer
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: STATIC_DIR
+              value: /app/dist
+            - name: PIPELINE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pipeline-3d.secretName" . }}
+                  key: pipeline-password
+            - name: DATABASE_CLIENT
+              value: {{ .Values.database.client | quote }}
+            {{- if eq .Values.database.client "sqlite" }}
+            - name: DATABASE_PATH
+              value: /data/pipelines.db
+            {{- else }}
+            - name: MYSQL_HOST
+              value: {{ include "pipeline-3d.mysqlHost" . | quote }}
+            - name: MYSQL_PORT
+              value: {{ .Values.database.mysql.port | quote }}
+            - name: MYSQL_USER
+              value: {{ .Values.database.mysql.user | quote }}
+            - name: MYSQL_DATABASE
+              value: {{ .Values.database.mysql.database | quote }}
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pipeline-3d.mysqlSecretName" . }}
+                  key: mysql-password
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          {{- if eq .Values.database.client "sqlite" }}
+          volumeMounts:
+            - name: sqlite
+              mountPath: /data
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- if eq .Values.database.client "sqlite" }}
+      volumes:
+        - name: sqlite
+          {{- if .Values.database.sqlite.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "pipeline-3d.fullname" . }}-sqlite
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- end }}

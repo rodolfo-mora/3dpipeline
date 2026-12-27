@@ -9,9 +9,39 @@ services:
       - "8080:8080"
     environment:
       PIPELINE_PASSWORD: pipeline
+      DATABASE_CLIENT: ${DATABASE_CLIENT:-sqlite}
+      DATABASE_PATH: /data/pipelines.db
+      MYSQL_HOST: ${MYSQL_HOST:-mysql}
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
+      MYSQL_USER: ${MYSQL_USER:-pipeline}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pipeline}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pipelines}
     volumes:
       - pipeline-data:/data
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+
+  mysql:
+    profiles: ["mysql"]
+    image: mysql:8.4
+    container_name: pipeline-3d-mysql
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pipelines}
+      MYSQL_USER: ${MYSQL_USER:-pipeline}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-pipeline}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-pipeline}
+    volumes:
+      - pipeline-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ppipeline"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     restart: unless-stopped
 
 volumes:
   pipeline-data:
+  pipeline-mysql:
