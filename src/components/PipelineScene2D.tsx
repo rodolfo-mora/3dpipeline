@@ -13,11 +13,11 @@ import {
   clampLabelPosition,
   clampNodePosition,
   clampNodeSize,
-  DEFAULT_REGION,
   REGION_IDS,
   REGION_SIZE,
   WORLD_LIMIT,
   clampRegion,
+  regionAt,
   regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
@@ -368,6 +368,16 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       rememberViewOrigin()
     }
 
+    const frameActiveRegion = () => {
+      const region = clampRegion(usePipelineStore.getState().activeRegion)
+      const framed = nodesRef.current.filter((node) => {
+        const position = nodePosition(node)
+        return regionAt(position[0], position[2]) === region
+      })
+      if (framed.length > 0) fitNodes(framed)
+      else frameRegion(region)
+    }
+
     const fitView = () => {
       const current = nodesRef.current
       if (current.length === 0 && currentEdges().length === 0) {
@@ -499,10 +509,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       canvas.style.width = `${width}px`
       canvas.style.height = `${height}px`
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-      if (!fitted) {
-        const region = clampRegion(usePipelineStore.getState().activeRegion)
-        if (region === DEFAULT_REGION) fitView()
-        else frameRegion(region)
+      if (!fitted && rect.width >= 2 && rect.height >= 2) {
+        frameActiveRegion()
         fitted = true
       }
     }
@@ -1373,6 +1381,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         frameRegion(state.activeRegion)
       }
     })
+    const stopHydration = usePipelineStore.persist.onFinishHydration(() => {
+      if (!disposed && width >= 2 && height >= 2) frameActiveRegion()
+    })
 
     return () => {
       disposed = true
@@ -1383,6 +1394,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       window.cancelAnimationFrame(frameId)
       observer.disconnect()
       unsubscribe()
+      stopHydration()
       canvas.removeEventListener('pointerdown', onPointerDown)
       canvas.removeEventListener('pointermove', onPointerMove)
       canvas.removeEventListener('pointerup', onPointerUp)

@@ -723,7 +723,14 @@ export const usePipelineStore = create<PipelineState>()(
         toggleTrafficMode: () =>
           set({ trafficMode: get().trafficMode === 'normal' ? 'high' : 'normal' }),
         setViewMode: (mode) => set({ viewMode: mode }),
-        toggleViewMode: () => set({ viewMode: get().viewMode === '3d' ? '2d' : '3d' }),
+        toggleViewMode: () => {
+          const activeRegion = clampRegion(get().activeRegion)
+          const center = regionCenter(activeRegion)
+          set({
+            viewMode: get().viewMode === '3d' ? '2d' : '3d',
+            liveViewOrigin: { x: center.x, z: center.z },
+          })
+        },
         setExportQuality: (quality) => set({ exportQuality: quality }),
         setRecordDuration: (duration) => set({ recordDuration: duration }),
         setAlertActive: (active) => set({ alertActive: active }),
