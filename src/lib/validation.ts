@@ -37,7 +37,10 @@ import {
   clampNodePosition,
   clampNodeSize,
   clampRegion,
+  DEFAULT_REGION_COUNT,
+  clampRegionCount,
   clampSpinSpeed,
+  setRegionLayout,
 } from './constants'
 import { isGroupLabel, pruneGroupLabels } from './groupLabels'
 import { isEdgeKind } from './failover'
@@ -226,7 +229,13 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
   if (value.cameraView !== undefined && value.cameraView !== null && !isCameraView(value.cameraView)) return false
   if (
     value.activeRegion !== undefined &&
-    (typeof value.activeRegion !== 'number' || !Number.isInteger(value.activeRegion) || value.activeRegion < 1 || value.activeRegion > 9)
+    (typeof value.activeRegion !== 'number' || !Number.isInteger(value.activeRegion) || value.activeRegion < 1 || value.activeRegion > 25)
+  ) {
+    return false
+  }
+  if (
+    value.regionCount !== undefined &&
+    (typeof value.regionCount !== 'number' || clampRegionCount(value.regionCount) !== value.regionCount)
   ) {
     return false
   }
@@ -235,12 +244,13 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
     (!Array.isArray(value.animationStops) ||
       value.animationStops.length > MAX_ANIMATION_STOPS ||
       !value.animationStops.every(
-        (region) => typeof region === 'number' && Number.isInteger(region) && region >= 1 && region <= 9,
+        (region) => typeof region === 'number' && Number.isInteger(region) && region >= 1 && region <= 25,
       ))
   ) {
     return false
   }
   if (value.animationLoop !== undefined && typeof value.animationLoop !== 'boolean') return false
+  if (value.animationSpin !== undefined && typeof value.animationSpin !== 'boolean') return false
   if (
     value.animationDuration !== undefined &&
     !(typeof value.animationDuration === 'number' && Number.isFinite(value.animationDuration))
@@ -415,6 +425,7 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
     throw new Error(`JSON can include at most ${MAX_PIPELINE_EDGES} edges.`)
   }
   if (isPipelineSnapshot(parsed)) {
+    setRegionLayout(parsed.regionCount === undefined ? DEFAULT_REGION_COUNT : parsed.regionCount)
     const nodeSize = parsed.nodeSize === undefined ? DEFAULT_NODE_SIZE : clampNodeSize(parsed.nodeSize)
     const labelFontSize =
       parsed.labelFontSize === undefined ? undefined : clampLabelFontSize(parsed.labelFontSize)
@@ -443,8 +454,10 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
       nodeSpinSpeed: parsed.nodeSpinSpeed === undefined ? undefined : clampSpinSpeed(parsed.nodeSpinSpeed),
       cameraView: parsed.cameraView ? clampCameraView(parsed.cameraView) : parsed.cameraView,
       activeRegion: parsed.activeRegion === undefined ? undefined : clampRegion(parsed.activeRegion),
+      regionCount: parsed.regionCount === undefined ? undefined : clampRegionCount(parsed.regionCount),
       animationStops: parsed.animationStops === undefined ? undefined : clampAnimationStops(parsed.animationStops),
       animationLoop: parsed.animationLoop,
+      animationSpin: parsed.animationSpin,
       animationDuration:
         parsed.animationDuration === undefined ? undefined : clampAnimationDuration(parsed.animationDuration),
       trafficMode: parsed.trafficMode,

@@ -26,12 +26,13 @@ import {
   clampNodePosition,
   snapNodeToGrid,
   defaultCameraView,
-  REGION_IDS,
-  REGION_SIZE,
-  WORLD_LIMIT,
   clampRegion,
   clampWorldCoord,
+  regionAt,
   regionCenter,
+  regionDividerOffsets,
+  regionIds,
+  worldLimit,
 } from '../lib/constants'
 import { bindCanvasMoveKeys, floorMoveFromOrbit } from '../lib/canvasMove'
 import { nodeIconImage } from '../lib/nodeIcons'
@@ -208,14 +209,13 @@ function applyCamera(camera: THREE.PerspectiveCamera, orbit: OrbitState): void {
 }
 
 function createRegionGuides(): THREE.LineSegments {
-  const inner = REGION_SIZE / 2
-  const outer = WORLD_LIMIT
+  const outer = worldLimit()
   const y = GRID_Y + 0.01
   const points: number[] = []
   const addLine = (x1: number, z1: number, x2: number, z2: number) => {
     points.push(x1, y, z1, x2, y, z2)
   }
-  for (const edge of [-inner, inner]) {
+  for (const edge of regionDividerOffsets()) {
     addLine(edge, -outer, edge, outer)
     addLine(-outer, edge, outer, edge)
   }
@@ -259,7 +259,7 @@ function createSpacingGuideLines(segments: SpacingSegment[]): THREE.LineSegments
 function createRegionCenterMarks(floor: string): THREE.LineSegments {
   const y = GRID_Y + 0.02
   const points: number[] = []
-  for (const region of REGION_IDS) {
+  for (const region of regionIds()) {
     const center = regionCenter(region)
     points.push(center.x - REGION_CENTER_ARM, y, center.z, center.x + REGION_CENTER_ARM, y, center.z)
     points.push(center.x, y, center.z - REGION_CENTER_ARM, center.x, y, center.z + REGION_CENTER_ARM)
@@ -506,7 +506,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     scene.add(hemisphere, key, fill, rim, point)
 
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(120, 120),
+      new THREE.PlaneGeometry(200, 200),
       new THREE.MeshStandardMaterial({
         color: initialFloor,
         roughness: 0.84,
@@ -518,7 +518,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     floor.receiveShadow = true
     scene.add(floor)
 
-    const grid = new THREE.GridHelper(120, 120, 0x3d5c60, 0x2a4548)
+    const grid = new THREE.GridHelper(200, 200, 0x3d5c60, 0x2a4548)
     grid.position.y = GRID_Y
     const gridMaterial = grid.material
     if (Array.isArray(gridMaterial)) {
@@ -531,9 +531,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       gridMaterial.opacity = 0.78
     }
     scene.add(grid)
-    const regionGuides = createRegionGuides()
+    let regionGuides = createRegionGuides()
     scene.add(regionGuides)
-    const regionCenterMarks = createRegionCenterMarks(initialFloor)
+    let regionCenterMarks = createRegionCenterMarks(initialFloor)
     scene.add(regionCenterMarks)
     scene.add(key.target)
 
@@ -655,6 +655,23 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const unsubscribeCamera = usePipelineStore.subscribe((state, previous) => {
       if (state.cameraSyncId !== previous.cameraSyncId) applyStoredCamera()
     })
+    const rebuildRegionLayout = (floorValue: string) => {
+      scene.remove(regionGuides)
+      scene.remove(regionCenterMarks)
+      regionGuides.geometry.dispose()
+      if (regionGuides.material instanceof THREE.Material) regionGuides.material.dispose()
+      regionCenterMarks.geometry.dispose()
+      if (regionCenterMarks.material instanceof THREE.Material) regionCenterMarks.material.dispose()
+      const next = sceneBackgroundColor(usePipelineStore.getState().backgroundColor)
+      const nextFloor = sceneFloorColor(floorValue, next)
+      regionGuides = createRegionGuides()
+      regionCenterMarks = createRegionCenterMarks(nextFloor)
+      scene.add(regionGuides)
+      scene.add(regionCenterMarks)
+    }
+    const unsubscribeRegions = usePipelineStore.subscribe((state, previous) => {
+      if (state.regionCount !== previous.regionCount) rebuildRegionLayout(state.floorColor)
+    })
 
     const frameNodes = (framed: typeof nodesRef.current) => {
       const current = framed.length > 0 ? framed : nodesRef.current
@@ -683,7 +700,21 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       applyOrbit()
       saveCameraView(true)
     }
-    fitAllRef.current = () => frameNodes(nodesRef.current)
+    const frameActiveRegion = () => {
+      const region = clampRegion(usePipelineStore.getState().activeRegion)
+      const framed = nodesRef.current.filter((node) => regionAt(node.position[0], node.position[2]) === region)
+      if (framed.length > 0) {
+        frameNodes(framed)
+        return
+      }
+      const center = regionCenter(region)
+      orbit.targetX = center.x
+      orbit.targetZ = center.z
+      orbit.radius = defaultCameraView(container.clientWidth).radius
+      applyOrbit()
+      saveCameraView(true)
+    }
+    fitAllRef.current = () => frameActiveRegion()
     zoomToSelectionRef.current = () => {
       const selectedIds = selectedNodeIdsRef.current
       const selected = nodesRef.current.filter((node) => selectedIds.includes(node.id))
@@ -694,10 +725,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       const edgeId = usePipelineStore.getState().selectedEdgeId
       const edge = nodesRef.current.length ? usePipelineStore.getState().edges.find((entry) => entry.id === edgeId) : null
       if (edge) {
-        frameNodes(nodesRef.current.filter((node) => node.id === edge.source || node.id === edge.target))
-        return
+        const framed = nodesRef.current.filter((node) => node.id === edge.source || node.id === edge.target)
+        if (framed.length > 0) {
+          frameNodes(framed)
+          return
+        }
       }
-      frameNodes(nodesRef.current)
+      frameActiveRegion()
     }
 
     const raycaster = new THREE.Raycaster()
@@ -1115,9 +1149,13 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           MIN_CAMERA_RADIUS,
           MAX_CAMERA_RADIUS,
         )
+        if (animationState.autoRotate && animationState.animationSpin && !orbit.dragging) {
+          orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
+        }
         applyOrbit()
         animationState.setLiveViewOrigin({ x: sample.x, z: sample.z })
         animationState.setAnimationRegion(sample.region)
+        saveCameraView(true)
         if (sample.done) animationState.finishRegionAnimation()
       } else {
         animationPlayback.active = false
@@ -2060,6 +2098,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     return () => {
       disposed = true
       unsubscribeCamera()
+      unsubscribeRegions()
       saveCameraView(true)
       window.clearTimeout(cameraSaveTimer)
       window.cancelAnimationFrame(frameId)

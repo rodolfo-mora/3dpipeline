@@ -1,5 +1,5 @@
 import { Play, Square, Trash2, Undo2 } from 'lucide-react'
-import { REGION_IDS, clampRegion } from '../lib/constants'
+import { clampRegion, regionGridSize, regionIds } from '../lib/constants'
 import {
   MAX_ANIMATION_DURATION,
   MAX_ANIMATION_STOPS,
@@ -10,8 +10,11 @@ import { usePipelineStore } from '../store/usePipelineStore'
 
 export function AnimationControl() {
   const activeRegion = clampRegion(usePipelineStore((state) => state.activeRegion))
+  const regionCount = usePipelineStore((state) => state.regionCount)
   const animationStops = usePipelineStore((state) => state.animationStops)
+  const grid = regionGridSize(regionCount)
   const animationLoop = usePipelineStore((state) => state.animationLoop)
+  const animationSpin = usePipelineStore((state) => state.animationSpin)
   const animationDuration = clampAnimationDuration(usePipelineStore((state) => state.animationDuration))
   const animationPlaying = usePipelineStore((state) => state.animationPlaying)
   const addAnimationStop = usePipelineStore((state) => state.addAnimationStop)
@@ -19,6 +22,7 @@ export function AnimationControl() {
   const removeLastAnimationStop = usePipelineStore((state) => state.removeLastAnimationStop)
   const clearAnimationStops = usePipelineStore((state) => state.clearAnimationStops)
   const setAnimationLoop = usePipelineStore((state) => state.setAnimationLoop)
+  const setAnimationSpin = usePipelineStore((state) => state.setAnimationSpin)
   const setAnimationDuration = usePipelineStore((state) => state.setAnimationDuration)
   const playRegionAnimation = usePipelineStore((state) => state.playRegionAnimation)
   const stopRegionAnimation = usePipelineStore((state) => state.stopRegionAnimation)
@@ -57,8 +61,8 @@ export function AnimationControl() {
           ? `Add up to ${MAX_ANIMATION_STOPS} regions. Play needs at least two.`
           : `${animationStops.length} region${animationStops.length === 1 ? '' : 's'} in visit order. Keep adding more.`}
       </div>
-      <div className="grid grid-cols-3 gap-1.5">
-        {REGION_IDS.map((region) => (
+      <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${grid}, minmax(0, 1fr))` }}>
+        {regionIds(regionCount).map((region) => (
           <button
             key={region}
             type="button"
@@ -110,6 +114,19 @@ export function AnimationControl() {
           }`}
         >
           Loop
+        </button>
+        <button
+          type="button"
+          title={animationSpin ? 'Camera spin continues during animation' : 'Camera spin pauses during animation'}
+          aria-pressed={animationSpin}
+          onClick={() => setAnimationSpin(!animationSpin)}
+          className={`h-8 flex-1 rounded-[5px] border font-mono text-[10px] ${
+            animationSpin
+              ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+              : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+          }`}
+        >
+          Spin
         </button>
       </div>
       <div>

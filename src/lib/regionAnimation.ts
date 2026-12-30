@@ -1,4 +1,4 @@
-import { clampRegion, regionAt, regionCenter } from './constants'
+import { clampRegion, isRegionId, regionAt, regionCenter } from './constants'
 
 export const ANIMATION_HOLD_S = 1.6
 export const ANIMATION_TRAVEL_S = 2.4
@@ -33,10 +33,9 @@ export function clampAnimationStops(value: unknown): number[] {
   if (!Array.isArray(value)) return []
   const stops: number[] = []
   for (const entry of value) {
-    if (typeof entry !== 'number' || !Number.isInteger(entry)) continue
-    const region = clampRegion(entry)
-    if (stops[stops.length - 1] === region) continue
-    stops.push(region)
+    if (typeof entry !== 'number' || !isRegionId(entry)) continue
+    if (stops[stops.length - 1] === entry) continue
+    stops.push(entry)
     if (stops.length >= MAX_ANIMATION_STOPS) break
   }
   return stops

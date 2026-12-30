@@ -32,38 +32,92 @@ export const MIN_NODE_Y = GRID_Y + 0.64
 export const LABEL_Y_OFFSET = -1.12
 export const GROUP_LABEL_Y_OFFSET = 1.05
 export const REGION_SIZE = 32
-export const REGION_COUNT = 9
+export const MIN_REGION_GRID = 1
+export const MAX_REGION_GRID = 5
+export const DEFAULT_REGION_GRID = 3
+export const DEFAULT_REGION_COUNT = DEFAULT_REGION_GRID * DEFAULT_REGION_GRID
 export const DEFAULT_REGION = 5
-export const WORLD_LIMIT = 48
-export const REGION_IDS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+export const REGION_COUNTS = [1, 4, 9, 16, 25] as const
 
-export type RegionId = (typeof REGION_IDS)[number]
+export type RegionId = number
+
+let activeRegionCount = DEFAULT_REGION_COUNT
+
+export function clampRegionCount(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_REGION_COUNT
+  const count = Math.round(value)
+  return (REGION_COUNTS as readonly number[]).includes(count) ? count : DEFAULT_REGION_COUNT
+}
+
+export function setRegionLayout(count: number): number {
+  activeRegionCount = clampRegionCount(count)
+  return activeRegionCount
+}
+
+export function getRegionCount(): number {
+  return activeRegionCount
+}
+
+export function regionGridSize(count = activeRegionCount): number {
+  return Math.min(MAX_REGION_GRID, Math.max(MIN_REGION_GRID, Math.round(Math.sqrt(clampRegionCount(count)))))
+}
+
+export function worldLimit(count = activeRegionCount): number {
+  return (regionGridSize(count) * REGION_SIZE) / 2
+}
+
+export function defaultRegion(count = activeRegionCount): number {
+  return Math.floor(clampRegionCount(count) / 2) + 1
+}
+
+export function regionIds(count = activeRegionCount): number[] {
+  return Array.from({ length: clampRegionCount(count) }, (_, index) => index + 1)
+}
+
+export function regionDividerOffsets(count = activeRegionCount): number[] {
+  const grid = regionGridSize(count)
+  const half = (grid - 1) / 2
+  const offsets: number[] = []
+  for (let index = 0; index < grid - 1; index += 1) {
+    offsets.push((index - half + 0.5) * REGION_SIZE)
+  }
+  return offsets
+}
+
+export function isRegionId(value: number, count = activeRegionCount): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= clampRegionCount(count)
+}
 
 export function clampWorldCoord(value: number): number {
   if (!Number.isFinite(value)) return 0
-  return Math.min(WORLD_LIMIT, Math.max(-WORLD_LIMIT, value))
+  const limit = worldLimit()
+  return Math.min(limit, Math.max(-limit, value))
 }
 
 export function clampRegion(value: number): RegionId {
-  if (!Number.isFinite(value)) return DEFAULT_REGION
+  if (!Number.isFinite(value)) return defaultRegion()
   const region = Math.round(value)
-  return REGION_IDS.includes(region as RegionId) ? (region as RegionId) : DEFAULT_REGION
+  return isRegionId(region) ? region : defaultRegion()
 }
 
 export function regionCenter(region: number): { x: number; z: number } {
+  const grid = regionGridSize()
   const id = clampRegion(region)
-  const col = (id - 1) % 3
-  const row = Math.floor((id - 1) / 3)
+  const col = (id - 1) % grid
+  const row = Math.floor((id - 1) / grid)
+  const offset = (grid - 1) / 2
   return {
-    x: (col - 1) * REGION_SIZE,
-    z: (row - 1) * REGION_SIZE,
+    x: (col - offset) * REGION_SIZE,
+    z: (row - offset) * REGION_SIZE,
   }
 }
 
 export function regionAt(x: number, z: number): RegionId {
-  const col = Math.min(2, Math.max(0, Math.round(clampWorldCoord(x) / REGION_SIZE) + 1))
-  const row = Math.min(2, Math.max(0, Math.round(clampWorldCoord(z) / REGION_SIZE) + 1))
-  return clampRegion(row * 3 + col + 1)
+  const grid = regionGridSize()
+  const offset = (grid - 1) / 2
+  const col = Math.min(grid - 1, Math.max(0, Math.round(clampWorldCoord(x) / REGION_SIZE + offset)))
+  const row = Math.min(grid - 1, Math.max(0, Math.round(clampWorldCoord(z) / REGION_SIZE + offset)))
+  return clampRegion(row * grid + col + 1)
 }
 
 export function clampNodeSize(value: number): number {

@@ -7,7 +7,7 @@ import {
   pruneInterruptedEdgeIds,
   resolveInterruptEdgeId,
 } from '../lib/failover'
-import { copySelection, pasteClipboard, type TopologyClipboard } from '../lib/clipboard'
+import { copySelection, pasteClipboard, pasteOffsetForRegion, type TopologyClipboard } from '../lib/clipboard'
 import { alignNodes, distributeNodes, nudgeNodes, type AlignMode, type FloorAxis } from '../lib/layout'
 import { captureIncidentStep, normalizeIncidentSteps } from '../lib/incidents'
 import {
@@ -35,6 +35,7 @@ import {
   DEFAULT_EXPORT_QUALITY,
   DEFAULT_RECORD_DURATION,
   DEFAULT_REGION,
+  DEFAULT_REGION_COUNT,
   DEFAULT_SPIN_SPEED,
   STORAGE_KEY,
   clampCameraView,
@@ -45,10 +46,14 @@ import {
   clampNodePosition,
   clampNodeSize,
   clampRegion,
+  clampRegionCount,
   clampSpinSpeed,
+  clampWorldCoord,
   defaultCameraView,
+  getRegionCount,
   regionAt,
   regionCenter,
+  setRegionLayout,
 } from '../lib/constants'
 import {
   DEFAULT_ANIMATION_DURATION,
@@ -116,8 +121,10 @@ interface PipelineState {
   cameraView: CameraView | null
   cameraSyncId: number
   activeRegion: number
+  regionCount: number
   animationStops: number[]
   animationLoop: boolean
+  animationSpin: boolean
   animationDuration: number
   animationPlaying: boolean
   animationStartedAt: number
@@ -200,6 +207,7 @@ interface PipelineState {
   setSpinSpeed: (speed: number) => void
   setNodeSpinSpeed: (speed: number) => void
   setCameraView: (view: CameraView) => void
+  setRegionCount: (count: number) => void
   jumpToRegion: (region: number) => void
   flyToRegion: (region: number) => void
   setLiveViewOrigin: (origin: { x: number; z: number }) => void
@@ -208,6 +216,7 @@ interface PipelineState {
   removeLastAnimationStop: () => void
   clearAnimationStops: () => void
   setAnimationLoop: (loop: boolean) => void
+  setAnimationSpin: (spin: boolean) => void
   setAnimationDuration: (duration: number) => void
   playRegionAnimation: (options?: { loop?: boolean }) => void
   stopRegionAnimation: () => void
@@ -407,8 +416,10 @@ function sceneFromSnapshot(
     cameraView: CameraView | null
     cameraSyncId: number
     activeRegion: number
+    regionCount: number
     animationStops: number[]
     animationLoop: boolean
+    animationSpin: boolean
     animationDuration: number
     trafficMode: TrafficMode
     viewMode: ViewMode
@@ -436,13 +447,16 @@ function sceneFromSnapshot(
   const selectedSignal = snapshot.selectedSignal === undefined ? null : snapshot.selectedSignal
   const signalStillPresent =
     selectedSignal !== null && snapshot.edges.some((edge) => edge.signalTag === selectedSignal)
+  const regionCount = setRegionLayout(
+    snapshot.regionCount === undefined ? DEFAULT_REGION_COUNT : snapshot.regionCount,
+  )
   const cameraView = snapshot.cameraView ? clampCameraView(snapshot.cameraView) : current.cameraView
   const activeRegion =
     snapshot.activeRegion !== undefined
       ? clampRegion(snapshot.activeRegion)
       : cameraView
         ? regionAt(cameraView.targetX ?? 0, cameraView.targetZ ?? 0)
-        : current.activeRegion
+        : clampRegion(current.activeRegion)
   return {
     backgroundColor: snapshot.backgroundColor ?? current.backgroundColor,
     floorColor:
@@ -465,11 +479,18 @@ function sceneFromSnapshot(
           : clampSpinSpeed(snapshot.spinSpeed)
         : clampSpinSpeed(snapshot.nodeSpinSpeed),
     cameraView,
-    cameraSyncId: snapshot.cameraView || snapshot.activeRegion !== undefined ? current.cameraSyncId + 1 : current.cameraSyncId,
+    cameraSyncId:
+      snapshot.cameraView || snapshot.activeRegion !== undefined || snapshot.regionCount !== undefined
+        ? current.cameraSyncId + 1
+        : current.cameraSyncId,
     activeRegion,
+    regionCount,
     animationStops:
-      snapshot.animationStops === undefined ? current.animationStops : clampAnimationStops(snapshot.animationStops),
+      snapshot.animationStops === undefined
+        ? clampAnimationStops(current.animationStops)
+        : clampAnimationStops(snapshot.animationStops),
     animationLoop: snapshot.animationLoop ?? current.animationLoop,
+    animationSpin: snapshot.animationSpin ?? current.animationSpin,
     animationDuration:
       snapshot.animationDuration === undefined
         ? current.animationDuration
@@ -635,8 +656,10 @@ export const usePipelineStore = create<PipelineState>()(
         cameraView: null,
         cameraSyncId: 0,
         activeRegion: DEFAULT_REGION,
+        regionCount: DEFAULT_REGION_COUNT,
         animationStops: [],
         animationLoop: false,
+        animationSpin: true,
         animationDuration: DEFAULT_ANIMATION_DURATION,
         animationPlaying: false,
         animationStartedAt: 0,
@@ -782,6 +805,41 @@ export const usePipelineStore = create<PipelineState>()(
         setSpinSpeed: (speed) => set({ spinSpeed: clampSpinSpeed(speed) }),
         setNodeSpinSpeed: (speed) => set({ nodeSpinSpeed: clampSpinSpeed(speed) }),
         setCameraView: (view) => set({ cameraView: clampCameraView(view) }),
+        setRegionCount: (count) => {
+          const next = clampRegionCount(count)
+          const state = get()
+          if (next === state.regionCount && getRegionCount() === next) return
+          const origin = state.liveViewOrigin
+          const stopCenters = state.animationStops.map((stop) => regionCenter(stop))
+          setRegionLayout(next)
+          const activeRegion = regionAt(origin.x, origin.z)
+          set({
+            regionCount: next,
+            nodes: normalizeNodes(
+              state.nodes.map((node) => ({
+                ...node,
+                position: clampNodePosition(node.position, state.nodeSize),
+              })),
+            ),
+            edges: normalizeEdges(state.edges),
+            groupLabels: state.groupLabels.map((label) => ({
+              ...label,
+              position: clampLabelPosition(label.position),
+            })),
+            cameraView: cameraForRegion(state.cameraView, activeRegion),
+            cameraSyncId: state.cameraSyncId + 1,
+            activeRegion,
+            animationStops: clampAnimationStops(stopCenters.map((center) => regionAt(center.x, center.z))),
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
+            liveViewOrigin: {
+              x: clampWorldCoord(regionCenter(activeRegion).x),
+              z: clampWorldCoord(regionCenter(activeRegion).z),
+            },
+          })
+        },
         jumpToRegion: (region) => {
           const activeRegion = clampRegion(region)
           const center = regionCenter(activeRegion)
@@ -865,6 +923,7 @@ export const usePipelineStore = create<PipelineState>()(
             animationPlaybackDuration: null,
           }),
         setAnimationLoop: (loop) => set({ animationLoop: loop }),
+        setAnimationSpin: (spin) => set({ animationSpin: spin }),
         setAnimationDuration: (duration) => set({ animationDuration: clampAnimationDuration(duration) }),
         playRegionAnimation: (options) => {
           const stops = clampAnimationStops(get().animationStops)
@@ -1511,7 +1570,7 @@ export const usePipelineStore = create<PipelineState>()(
             return
           }
           pushHistory()
-          const pasted = pasteClipboard(clipboard)
+          const pasted = pasteClipboard(clipboard, pasteOffsetForRegion(clipboard, get().activeRegion))
           const nodes = normalizeNodes([...get().nodes, ...pasted.nodes])
           const edges = normalizeEdges([...get().edges, ...pasted.edges])
           set({
@@ -1588,6 +1647,7 @@ export const usePipelineStore = create<PipelineState>()(
         resetToPreset: () => {
           pushHistory()
           const cloned = clonePreset(OBSERVABILITY_PRESET)
+          setRegionLayout(DEFAULT_REGION_COUNT)
           set({
             nodes: normalizeNodes(cloned.nodes),
             edges: cloned.edges,
@@ -1606,8 +1666,10 @@ export const usePipelineStore = create<PipelineState>()(
             cameraView: null,
             cameraSyncId: get().cameraSyncId + 1,
             activeRegion: DEFAULT_REGION,
+            regionCount: DEFAULT_REGION_COUNT,
             animationStops: [],
             animationLoop: false,
+            animationSpin: true,
             animationDuration: DEFAULT_ANIMATION_DURATION,
             animationPlaying: false,
             animationPlaybackLoop: false,
@@ -1651,10 +1713,12 @@ export const usePipelineStore = create<PipelineState>()(
           if (!preset) return
           pushHistory()
           const cloned = clonePreset(preset)
+          setRegionLayout(DEFAULT_REGION_COUNT)
           set({
             nodes: normalizeNodes(cloned.nodes),
             edges: cloned.edges,
             groupLabels: [],
+            regionCount: DEFAULT_REGION_COUNT,
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
@@ -1776,6 +1840,7 @@ export const usePipelineStore = create<PipelineState>()(
 
         exportSnapshot: () => {
           const state = get()
+          setRegionLayout(state.regionCount)
           return {
             ...snapshotOf(state.nodes, state.edges, state.groupLabels),
             backgroundColor: state.backgroundColor,
@@ -1791,8 +1856,10 @@ export const usePipelineStore = create<PipelineState>()(
             nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
             cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
             activeRegion: clampRegion(state.activeRegion),
+            regionCount: clampRegionCount(state.regionCount),
             animationStops: clampAnimationStops(state.animationStops),
             animationLoop: state.animationLoop,
+            animationSpin: state.animationSpin,
             animationDuration: clampAnimationDuration(state.animationDuration),
             trafficMode: state.trafficMode,
             viewMode: state.viewMode,
@@ -1821,57 +1888,77 @@ export const usePipelineStore = create<PipelineState>()(
     {
       name: STORAGE_KEY,
       storage: createJSONStorage(() => (embedMode ? memoryStorage() : localStorage)),
-      partialize: (state) => ({
-        nodes: state.nodes,
-        edges: state.edges,
-        groupLabels: state.groupLabels,
-        presetId: state.presetId,
-        savedPipelineId: state.savedPipelineId,
-        savedPipelineName: state.savedPipelineName,
-        backgroundColor: isHexColor(state.backgroundColor) ? state.backgroundColor : DEFAULT_BACKGROUND_COLOR,
-        floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
-        labelColor: isHexColor(state.labelColor) ? state.labelColor : DEFAULT_LABEL_COLOR,
-        labelFontSize: clampLabelFontSize(state.labelFontSize),
-        labelDistance: clampLabelDistance(state.labelDistance),
-        nodeSize: clampNodeSize(state.nodeSize),
-        themeWindow: isHexColor(state.themeWindow) ? state.themeWindow : DEFAULT_THEME.window,
-        themePanel: isHexColor(state.themePanel) ? state.themePanel : DEFAULT_THEME.panel,
-        themeAccent: isHexColor(state.themeAccent) ? state.themeAccent : DEFAULT_THEME.accent,
-        spinSpeed: clampSpinSpeed(state.spinSpeed),
-        nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
-        cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
-        activeRegion: clampRegion(state.activeRegion),
-        animationStops: clampAnimationStops(state.animationStops),
-        animationLoop: state.animationLoop,
-        animationDuration: clampAnimationDuration(state.animationDuration),
-        animationPlaying: false,
-        editMode: state.editMode,
-        editorWidth: clampEditorWidth(state.editorWidth),
-        toolbarVisible: state.toolbarVisible,
-        trafficMode: state.trafficMode,
-        viewMode: state.viewMode,
-        exportQuality: state.exportQuality,
-        recordDuration: state.recordDuration,
-        alertActive: state.alertActive,
-        alertSourceId: state.alertSourceId,
-        alertTargetId: state.alertTargetId,
-        autoRotate: state.autoRotate,
-        nodeSpin: state.nodeSpin,
-        snapToGrid: state.snapToGrid,
-        spacingGuides: state.spacingGuides,
-        lockZAxis: state.lockZAxis,
-        selectedSignal: state.selectedSignal,
-        interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
-        interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
-        failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
-        failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
-        randomInterrupts: state.randomInterrupts,
-        randomNodeFailures: state.randomNodeFailures,
-        failureIntervalMin: state.failureIntervalMin,
-        failureIntervalMax: state.failureIntervalMax,
-        incidentSteps: state.incidentSteps,
-      }),
+      partialize: (state) => {
+        setRegionLayout(state.regionCount)
+        return {
+          nodes: state.nodes,
+          edges: state.edges,
+          groupLabels: state.groupLabels,
+          presetId: state.presetId,
+          savedPipelineId: state.savedPipelineId,
+          savedPipelineName: state.savedPipelineName,
+          backgroundColor: isHexColor(state.backgroundColor) ? state.backgroundColor : DEFAULT_BACKGROUND_COLOR,
+          floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
+          labelColor: isHexColor(state.labelColor) ? state.labelColor : DEFAULT_LABEL_COLOR,
+          labelFontSize: clampLabelFontSize(state.labelFontSize),
+          labelDistance: clampLabelDistance(state.labelDistance),
+          nodeSize: clampNodeSize(state.nodeSize),
+          themeWindow: isHexColor(state.themeWindow) ? state.themeWindow : DEFAULT_THEME.window,
+          themePanel: isHexColor(state.themePanel) ? state.themePanel : DEFAULT_THEME.panel,
+          themeAccent: isHexColor(state.themeAccent) ? state.themeAccent : DEFAULT_THEME.accent,
+          spinSpeed: clampSpinSpeed(state.spinSpeed),
+          nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
+          cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
+          activeRegion: clampRegion(state.activeRegion),
+          regionCount: clampRegionCount(state.regionCount),
+          animationStops: clampAnimationStops(state.animationStops),
+          animationLoop: state.animationLoop,
+          animationSpin: state.animationSpin,
+          animationDuration: clampAnimationDuration(state.animationDuration),
+          animationPlaying: false,
+          editMode: state.editMode,
+          editorWidth: clampEditorWidth(state.editorWidth),
+          toolbarVisible: state.toolbarVisible,
+          trafficMode: state.trafficMode,
+          viewMode: state.viewMode,
+          exportQuality: state.exportQuality,
+          recordDuration: state.recordDuration,
+          alertActive: state.alertActive,
+          alertSourceId: state.alertSourceId,
+          alertTargetId: state.alertTargetId,
+          autoRotate: state.autoRotate,
+          nodeSpin: state.nodeSpin,
+          snapToGrid: state.snapToGrid,
+          spacingGuides: state.spacingGuides,
+          lockZAxis: state.lockZAxis,
+          selectedSignal: state.selectedSignal,
+          interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
+          interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
+          failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
+          failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
+          randomInterrupts: state.randomInterrupts,
+          randomNodeFailures: state.randomNodeFailures,
+          failureIntervalMin: state.failureIntervalMin,
+          failureIntervalMax: state.failureIntervalMax,
+          incidentSteps: state.incidentSteps,
+        }
+      },
       merge: (persisted, current) => {
+        if (
+          typeof persisted !== 'object' ||
+          persisted === null ||
+          !isPipelineSnapshot({
+            nodes: 'nodes' in persisted ? persisted.nodes : undefined,
+            edges: 'edges' in persisted ? persisted.edges : undefined,
+          })
+        ) {
+          return current
+        }
+        const regionCount =
+          'regionCount' in persisted && typeof (persisted as { regionCount?: unknown }).regionCount === 'number'
+            ? clampRegionCount((persisted as { regionCount: number }).regionCount)
+            : DEFAULT_REGION_COUNT
+        setRegionLayout(regionCount)
         const topology = persistedTopology(persisted)
         if (!topology) return current
         const presetId = readPresetId(persisted) ?? current.presetId
@@ -1932,7 +2019,7 @@ export const usePipelineStore = create<PipelineState>()(
         const animationStops =
           typeof persisted === 'object' && persisted !== null && 'animationStops' in persisted
             ? clampAnimationStops((persisted as { animationStops?: unknown }).animationStops)
-            : current.animationStops
+            : clampAnimationStops(current.animationStops)
         const animationLoop =
           typeof persisted === 'object' &&
           persisted !== null &&
@@ -1940,6 +2027,13 @@ export const usePipelineStore = create<PipelineState>()(
           typeof (persisted as { animationLoop?: unknown }).animationLoop === 'boolean'
             ? (persisted as { animationLoop: boolean }).animationLoop
             : current.animationLoop
+        const animationSpin =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'animationSpin' in persisted &&
+          typeof (persisted as { animationSpin?: unknown }).animationSpin === 'boolean'
+            ? (persisted as { animationSpin: boolean }).animationSpin
+            : true
         const animationDuration =
           typeof persisted === 'object' && persisted !== null && 'animationDuration' in persisted
             ? clampAnimationDuration((persisted as { animationDuration?: unknown }).animationDuration)
@@ -2012,8 +2106,10 @@ export const usePipelineStore = create<PipelineState>()(
           nodeSpinSpeed,
           cameraView,
           activeRegion,
+          regionCount,
           animationStops,
           animationLoop,
+          animationSpin,
           animationDuration,
           animationPlaying: false,
           animationPlaybackLoop: false,

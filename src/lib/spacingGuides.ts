@@ -1,4 +1,4 @@
-import { GRID_STEP, WORLD_LIMIT, clampWorldCoord, regionAt } from './constants'
+import { GRID_STEP, clampWorldCoord, regionAt, worldLimit } from './constants'
 
 export const SPACING_ALIGN_BAND = 0.7
 export const SPACING_SNAP = 0.42
@@ -125,7 +125,7 @@ function spacingCandidates(
     }
   }
 
-  return candidates.filter((candidate) => Math.abs(candidate) <= WORLD_LIMIT + SPACING_SNAP)
+  return candidates.filter((candidate) => Math.abs(candidate) <= worldLimit() + SPACING_SNAP)
 }
 
 function snapAxis(

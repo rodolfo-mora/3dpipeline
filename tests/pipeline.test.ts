@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { copySelection, pasteClipboard } from '../src/lib/clipboard.ts'
+import { copySelection, pasteClipboard, pasteOffsetForRegion } from '../src/lib/clipboard.ts'
 import { failoverIsActive, normalizeFailoverFields } from '../src/lib/failover.ts'
 import { captureIncidentStep, normalizeIncidentSteps } from '../src/lib/incidents.ts'
 import { alignNodes, distributeNodes } from '../src/lib/layout.ts'
 import { failoverNodeIsActive, normalizeNodeFailoverFields, watchedIds } from '../src/lib/nodeFailover.ts'
 import { searchTopology } from '../src/lib/search.ts'
 import { topologyToSvg } from '../src/lib/svgExport.ts'
-import { MAX_IMPORT_BYTES, MAX_PIPELINE_NODES } from '../src/lib/constants.ts'
+import {
+  MAX_IMPORT_BYTES,
+  MAX_PIPELINE_NODES,
+  defaultRegion,
+  regionAt,
+  regionCenter,
+  setRegionLayout,
+  worldLimit,
+} from '../src/lib/constants.ts'
 import { canvasMoveKey, floorMoveFrom2D, floorMoveFromOrbit } from '../src/lib/canvasMove.ts'
 import { applyNodeTypeQuantity } from '../src/lib/nodeQuantity.ts'
 import { parsePipelineJson } from '../src/lib/validation.ts'
@@ -78,6 +86,20 @@ test('copy and paste assign new ids', () => {
   assert.equal(pasted.edges[0]?.source, pasted.nodes[0]?.id)
 })
 
+test('paste moves a copied selection into the current region', () => {
+  const nodes = [node('a', -32, -32), node('b', -28, -32)]
+  const clipboard = copySelection(nodes, [], [], ['a', 'b'], null)
+  assert.ok(clipboard)
+  const sameRegion = pasteClipboard(clipboard!, pasteOffsetForRegion(clipboard!, 1))
+  assert.equal(sameRegion.nodes[0]?.position[0], -30.8)
+  assert.equal(sameRegion.nodes[0]?.position[2], -30.8)
+  const otherRegion = pasteClipboard(clipboard!, pasteOffsetForRegion(clipboard!, 9))
+  assert.equal(otherRegion.nodes[0]?.position[0], 32)
+  assert.equal(otherRegion.nodes[0]?.position[2], 32)
+  assert.equal(otherRegion.nodes[1]?.position[0], 36)
+  assert.equal(otherRegion.nodes[1]?.position[2], 32)
+})
+
 test('incident steps and search stay usable', () => {
   const step = captureIncidentStep(
     {
@@ -102,6 +124,7 @@ function topologyJson(nodes: NodeConfig[], edges: EdgeConfig[], extra: Record<st
 }
 
 test('import JSON clamps packet speed and drops unknown fields', () => {
+  setRegionLayout(9)
   const snapshot = parsePipelineJson(
     topologyJson(
       [{ ...node('a', 90, 0), extra: 'drop-me' } as NodeConfig],
@@ -114,6 +137,41 @@ test('import JSON clamps packet speed and drops unknown fields', () => {
   assert.equal(snapshot.spinSpeed, 3)
   assert.equal('extra' in (snapshot.nodes[0] ?? {}), false)
   assert.equal('packetBomb' in snapshot, false)
+  const spinning = parsePipelineJson(topologyJson([], [], { animationSpin: false }))
+  assert.equal(spinning.animationSpin, false)
+  assert.throws(() => parsePipelineJson(topologyJson([], [], { animationSpin: 'yes' })), /valid nodes and edges/)
+  setRegionLayout(9)
+})
+
+test('region quantity changes the map size and clamp limits', () => {
+  setRegionLayout(9)
+  assert.equal(worldLimit(), 48)
+  assert.deepEqual(regionCenter(1), { x: -32, z: -32 })
+  assert.equal(regionAt(32, 32), 9)
+  assert.equal(defaultRegion(), 5)
+
+  setRegionLayout(4)
+  assert.equal(worldLimit(), 32)
+  assert.deepEqual(regionCenter(1), { x: -16, z: -16 })
+  assert.equal(regionAt(16, 16), 4)
+  assert.equal(defaultRegion(), 3)
+
+  setRegionLayout(1)
+  assert.equal(worldLimit(), 16)
+  assert.deepEqual(regionCenter(1), { x: 0, z: 0 })
+  assert.equal(regionAt(12, -8), 1)
+
+  setRegionLayout(25)
+  assert.equal(worldLimit(), 80)
+  assert.deepEqual(regionCenter(1), { x: -64, z: -64 })
+  assert.equal(regionAt(64, 64), 25)
+  assert.equal(defaultRegion(), 13)
+
+  const large = parsePipelineJson(topologyJson([node('a', 90, 0)], [], { regionCount: 25 }))
+  assert.equal(large.regionCount, 25)
+  assert.equal(large.nodes[0]?.position[0], 80)
+  assert.throws(() => parsePipelineJson(topologyJson([], [], { regionCount: 8 })), /valid nodes and edges/)
+  setRegionLayout(9)
 })
 
 test('WASD pans the 2D and 3D views', () => {

@@ -85,27 +85,32 @@ function CollapsibleSection({
   className = 'space-y-2',
   open,
   onOpenChange,
+  action,
 }: {
   title: string
   children: ReactNode
   className?: string
   open: boolean
   onOpenChange: (open: boolean) => void
+  action?: ReactNode
 }) {
   return (
     <section className="rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => onOpenChange(!open)}
-        className="flex w-full items-center justify-between gap-2 text-left"
-      >
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">{title}</span>
-        <ChevronDown
-          size={14}
-          className={`shrink-0 text-[var(--theme-muted)] transition-transform ${open ? '' : '-rotate-90'}`}
-        />
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => onOpenChange(!open)}
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+        >
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">{title}</span>
+          <ChevronDown
+            size={14}
+            className={`shrink-0 text-[var(--theme-muted)] transition-transform ${open ? '' : '-rotate-90'}`}
+          />
+        </button>
+        {action}
+      </div>
       {open && <div className={`mt-2 ${className}`}>{children}</div>}
     </section>
   )
@@ -791,159 +796,183 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
 
         {tab === 'nodes' && (
           <>
-        <section>
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Nodes</h2>
-            <button
-              type="button"
-              onClick={addNode}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--theme-accent)] px-2 py-1 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
+            <CollapsibleSection
+              title="Create"
+              open={sectionOpen('Create')}
+              onOpenChange={(open) => setSectionOpen('Create', open)}
             >
-              <Plus size={12} /> Add
-            </button>
-          </div>
-          <form
-            className="mb-3 space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3"
-            onSubmit={(event) => {
-              event.preventDefault()
-              setNodeTypeQuantity(nodeType, quantity)
-            }}
-          >
-            <div>
-              <FieldLabel>Node type</FieldLabel>
-              <input
-                value={nodeType}
-                onChange={(event) => {
-                  setNodeType(event.target.value)
+              <form
+                className="space-y-2"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  setNodeTypeQuantity(nodeType, quantity)
                 }}
-                placeholder="VictoriaMetrics"
-                className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
-              />
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {typeOptions.map((typeName) => (
+              >
+                <div>
+                  <FieldLabel>Node type</FieldLabel>
+                  <input
+                    value={nodeType}
+                    onChange={(event) => {
+                      setNodeType(event.target.value)
+                    }}
+                    placeholder="VictoriaMetrics"
+                    className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {typeOptions.map((typeName) => (
+                    <button
+                      key={typeName}
+                      type="button"
+                      onClick={() => {
+                        setNodeType(typeName)
+                      }}
+                      className={`rounded-md border px-2 py-1 font-mono text-[10px] ${
+                        typeKey(typeName) === typeKey(nodeType)
+                          ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                          : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                      }`}
+                    >
+                      {typeName}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-end gap-2">
+                  <div className="min-w-0 flex-1">
+                    <FieldLabel>Quantity</FieldLabel>
+                    <input
+                      type="number"
+                      min={MIN_NODE_QUANTITY}
+                      max={MAX_NODE_QUANTITY}
+                      value={quantity}
+                      onChange={(event) => setQuantity(Number(event.target.value))}
+                      className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="rounded-md bg-[var(--theme-accent)] px-3 py-1.5 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
+                  >
+                    Create
+                  </button>
+                </div>
+                <p className="font-mono text-[10px] text-[var(--theme-muted)]">
+                  {currentQuantity > 0
+                    ? `${currentQuantity} ${nodeType.trim() || 'node'} already in region ${activeRegion}. Create adds this many new ones.`
+                    : 'Creates this many new nodes of the chosen type.'}
+                </p>
+              </form>
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="Nodes"
+              className="space-y-1"
+              open={sectionOpen('Nodes')}
+              onOpenChange={(open) => setSectionOpen('Nodes', open)}
+              action={
                 <button
-                  key={typeName}
                   type="button"
-                  onClick={() => {
-                    setNodeType(typeName)
+                  onClick={addNode}
+                  className="inline-flex items-center gap-1 rounded-md bg-[var(--theme-accent)] px-2 py-1 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
+                >
+                  <Plus size={12} /> Add
+                </button>
+              }
+            >
+              {nodes.map((node) => (
+                <button
+                  key={node.id}
+                  type="button"
+                  onClick={(event) => {
+                    if (event.shiftKey || event.metaKey || event.ctrlKey) toggleNodeSelection(node.id)
+                    else selectNode(node.id)
                   }}
-                  className={`rounded-md border px-2 py-1 font-mono text-[10px] ${
-                    typeKey(typeName) === typeKey(nodeType)
-                      ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
-                      : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                  className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
+                    (selectedNodeIds ?? []).includes(node.id) ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)]' : 'border-[var(--theme-border)] bg-[var(--theme-panel)]/40'
                   }`}
                 >
-                  {typeName}
+                  <span className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: node.color }} />
+                    <span className="font-mono text-[11px] text-[var(--theme-text)]">{node.label}</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--theme-muted)]">
+                    {nodeIsFailed(node.id, failedNodeIds)
+                      ? 'failed'
+                      : isFailoverNode(node)
+                        ? failoverNodeIsActive(node, nodes, edges, failedNodeIds, interruptedEdgeIds)
+                          ? 'failover on'
+                          : 'failover'
+                        : node.shape}
+                  </span>
                 </button>
               ))}
-            </div>
-            <div className="flex items-end gap-2">
-              <div className="min-w-0 flex-1">
-                <FieldLabel>Quantity</FieldLabel>
-                <input
-                  type="number"
-                  min={MIN_NODE_QUANTITY}
-                  max={MAX_NODE_QUANTITY}
-                  value={quantity}
-                  onChange={(event) => setQuantity(Number(event.target.value))}
-                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[11px] text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+            </CollapsibleSection>
+
+            {(selectedNodeIds?.length ?? 0) > 1 && (
+              <CollapsibleSection
+                title="Layout"
+                open={sectionOpen('Layout')}
+                onOpenChange={(open) => setSectionOpen('Layout', open)}
+              >
+                <p className="font-mono text-[10px] text-[var(--theme-muted)]">
+                  {selectedNodeIds.length} nodes selected. Drag any selected node to move the group.
+                </p>
+                <SnapHeightControl key={(selectedNodeIds ?? []).join('|')} />
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['x', 'min', 'Left'],
+                      ['x', 'center', 'Center X'],
+                      ['x', 'max', 'Right'],
+                      ['z', 'min', 'Front'],
+                      ['z', 'center', 'Center Z'],
+                      ['z', 'max', 'Back'],
+                    ] as const
+                  ).map(([axis, mode, label]) => (
+                    <button
+                      key={`${axis}-${mode}`}
+                      type="button"
+                      onClick={() => alignSelection(axis, mode)}
+                      className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button type="button" onClick={() => distributeSelection('x')} className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]">
+                    Distribute X
+                  </button>
+                  <button type="button" onClick={() => distributeSelection('z')} className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]">
+                    Distribute Z
+                  </button>
+                </div>
+              </CollapsibleSection>
+            )}
+
+            {selectedNode ? (
+              <CollapsibleSection
+                title="Edit node"
+                className="space-y-3"
+                open={sectionOpen('Edit node')}
+                onOpenChange={(open) => setSectionOpen('Edit node', open)}
+                action={
+                  <button type="button" onClick={() => removeNode(selectedNode.id)} className="rounded-md p-1 text-red-400 hover:bg-red-500/10">
+                    <Trash2 size={14} />
+                  </button>
+                }
+              >
+                <NodeEditor
+                  node={selectedNode}
+                  nodes={nodes}
+                  failed={failedNodeIds.includes(selectedNode.id)}
+                  onChange={(patch) => updateNode(selectedNode.id, patch)}
+                  onFail={(failed) => setNodeFailed(selectedNode.id, failed)}
                 />
-              </div>
-              <button
-                type="submit"
-                className="rounded-md bg-[var(--theme-accent)] px-3 py-1.5 font-mono text-[10px] font-semibold text-[var(--theme-accent-text)]"
-              >
-                Create
-              </button>
-            </div>
-            <p className="font-mono text-[10px] text-[var(--theme-muted)]">
-              {currentQuantity > 0
-                ? `${currentQuantity} ${nodeType.trim() || 'node'} already in region ${activeRegion}. Create adds this many new ones.`
-                : 'Creates this many new nodes of the chosen type.'}
-            </p>
-          </form>
-          <div className="space-y-1">
-            {nodes.map((node) => (
-              <button
-                key={node.id}
-                type="button"
-                onClick={(event) => {
-                  if (event.shiftKey || event.metaKey || event.ctrlKey) toggleNodeSelection(node.id)
-                  else selectNode(node.id)
-                }}
-                className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
-                  (selectedNodeIds ?? []).includes(node.id) ? 'border-[var(--theme-accent)] bg-[var(--theme-surface)]' : 'border-[var(--theme-border)] bg-[var(--theme-surface)]/40'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: node.color }} />
-                  <span className="font-mono text-[11px] text-[var(--theme-text)]">{node.label}</span>
-                </span>
-                <span className="font-mono text-[10px] text-[var(--theme-muted)]">
-                  {nodeIsFailed(node.id, failedNodeIds)
-                    ? 'failed'
-                    : isFailoverNode(node)
-                      ? failoverNodeIsActive(node, nodes, edges, failedNodeIds, interruptedEdgeIds)
-                        ? 'failover on'
-                        : 'failover'
-                      : node.shape}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {(selectedNodeIds?.length ?? 0) > 1 && (
-          <div className="space-y-2">
-            <p className="font-mono text-[10px] text-[var(--theme-muted)]">
-              {selectedNodeIds.length} nodes selected. Drag any selected node to move the group.
-            </p>
-            <SnapHeightControl key={(selectedNodeIds ?? []).join('|')} />
-            <div className="grid grid-cols-3 gap-1">
-              {(
-                [
-                  ['x', 'min', 'Left'],
-                  ['x', 'center', 'Center X'],
-                  ['x', 'max', 'Right'],
-                  ['z', 'min', 'Front'],
-                  ['z', 'center', 'Center Z'],
-                  ['z', 'max', 'Back'],
-                ] as const
-              ).map(([axis, mode, label]) => (
-                <button
-                  key={`${axis}-${mode}`}
-                  type="button"
-                  onClick={() => alignSelection(axis, mode)}
-                  className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-1">
-              <button type="button" onClick={() => distributeSelection('x')} className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]">
-                Distribute X
-              </button>
-              <button type="button" onClick={() => distributeSelection('z')} className="rounded-md border border-[var(--theme-border)] px-1 py-1 font-mono text-[9px] text-[var(--theme-text)]">
-                Distribute Z
-              </button>
-            </div>
-          </div>
-        )}
-
-        {selectedNode ? (
-          <NodeEditor
-            node={selectedNode}
-            nodes={nodes}
-            failed={failedNodeIds.includes(selectedNode.id)}
-            onChange={(patch) => updateNode(selectedNode.id, patch)}
-            onFail={(failed) => setNodeFailed(selectedNode.id, failed)}
-            onRemove={() => removeNode(selectedNode.id)}
-          />
-        ) : (
-          <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a node to edit its name, color, and shape.</p>
-        )}
+              </CollapsibleSection>
+            ) : (
+              <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a node to edit its name, color, and shape.</p>
+            )}
           </>
         )}
 
@@ -963,141 +992,157 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
 
         {tab === 'vectors' && (
           <>
-        <section className="space-y-2 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Flow</div>
-          <div>
-            <FieldLabel>Vector</FieldLabel>
-            <select
-              value={interruptEdgeId ?? ''}
-              onChange={(event) => setInterruptEdgeId(event.target.value || null)}
-              className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
-              aria-label="Vector to interrupt"
+            <CollapsibleSection
+              title="Flow"
+              open={sectionOpen('Flow')}
+              onOpenChange={(open) => setSectionOpen('Flow', open)}
             >
-              {interruptibleEdges.map((edge) => (
-                <option key={edge.id} value={edge.id}>
-                  {edgeLabel(edge.id)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            onClick={toggleInterruptFlow}
-            className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
-              interruptActive
-                ? 'border-[#E9BC67] text-[#E9BC67]'
-                : 'border-[var(--theme-border)] text-[var(--theme-text)]'
-            }`}
-          >
-            {interruptActive ? 'Restore flow' : 'Interrupt flow'}
-          </button>
-          <div>
-            <FieldLabel>Node</FieldLabel>
-            <select
-              value={failNodeId ?? ''}
-              onChange={(event) => setFailNodeId(event.target.value || null)}
-              className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
-              aria-label="Node to fail"
-            >
-              {failCandidates.map((node) => (
-                <option key={node.id} value={node.id}>
-                  {node.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            onClick={toggleFailNode}
-            className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
-              failActive ? 'border-[#F27570] text-[#F27570]' : 'border-[var(--theme-border)] text-[var(--theme-text)]'
-            }`}
-          >
-            {failActive ? 'Restore node' : 'Fail node'}
-          </button>
-          <RandomInterruptControl />
-        </section>
-        <section>
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--theme-muted)]">Vectors</h2>
-          </div>
-          <EdgeCreator nodes={nodes} onAdd={addEdge} onAddFree={addFreeEdge} />
-          <p className="mt-2 font-mono text-[10px] leading-4 text-[var(--theme-muted)]">
-            Click a vector on the canvas to select it. Drag the center handle to reshape it, or drag either end onto a node or the canvas. An end snaps onto a node when it comes close.
-          </p>
-          <div className="mt-2 space-y-1">
-            {edges.map((edge) => {
-              const source = edgeEndLabel(edge, 'source', nodes)
-              const target = edgeEndLabel(edge, 'target', nodes)
-              return (
-                <button
-                  key={edge.id}
-                  type="button"
-                  onClick={() => selectEdge(edge.id)}
-                  className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
-                    selectedEdgeId === edge.id ? 'border-[var(--theme-accent)] bg-[var(--theme-surface)]' : 'border-[var(--theme-border)] bg-[var(--theme-surface)]/40'
-                  }`}
+              <div>
+                <FieldLabel>Vector</FieldLabel>
+                <select
+                  value={interruptEdgeId ?? ''}
+                  onChange={(event) => setInterruptEdgeId(event.target.value || null)}
+                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
+                  aria-label="Vector to interrupt"
                 >
-                  <span className="truncate font-mono text-[10px] text-[var(--theme-text)]">
-                    {source} → {target}
-                  </span>
-                  <span className="ml-2 shrink-0 font-mono text-[10px] text-[var(--theme-muted)]">
-                    {isFailoverEdge(edge)
-                      ? failoverIsActive(edge, interruptedEdgeIds, edges, nodes, failedNodeIds)
-                        ? 'failover on'
-                        : 'failover'
-                      : interruptedEdgeIds.includes(edge.id) ||
-                          failedNodeIds.includes(edge.source) ||
-                          failedNodeIds.includes(edge.target)
-                        ? 'interrupted'
-                        : edge.flowDirection}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </section>
+                  {interruptibleEdges.map((edge) => (
+                    <option key={edge.id} value={edge.id}>
+                      {edgeLabel(edge.id)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={toggleInterruptFlow}
+                className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
+                  interruptActive
+                    ? 'border-[#E9BC67] text-[#E9BC67]'
+                    : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                }`}
+              >
+                {interruptActive ? 'Restore flow' : 'Interrupt flow'}
+              </button>
+              <div>
+                <FieldLabel>Node</FieldLabel>
+                <select
+                  value={failNodeId ?? ''}
+                  onChange={(event) => setFailNodeId(event.target.value || null)}
+                  className="w-full rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-1.5 font-mono text-[10px] text-[var(--theme-text)]"
+                  aria-label="Node to fail"
+                >
+                  {failCandidates.map((node) => (
+                    <option key={node.id} value={node.id}>
+                      {node.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={toggleFailNode}
+                className={`w-full rounded-md border px-2 py-1.5 font-mono text-[10px] ${
+                  failActive ? 'border-[#F27570] text-[#F27570]' : 'border-[var(--theme-border)] text-[var(--theme-text)]'
+                }`}
+              >
+                {failActive ? 'Restore node' : 'Fail node'}
+              </button>
+              <RandomInterruptControl />
+            </CollapsibleSection>
 
-        {selectedEdge ? (
-          <EdgeEditor
-            edge={selectedEdge}
-            nodes={nodes}
-            edges={edges}
-            interrupted={interruptedEdgeIds.includes(selectedEdge.id)}
-            onChange={(patch) => {
-              const nextSource = patch.source ?? selectedEdge.source
-              const nextTarget = patch.target ?? selectedEdge.target
-              if (patch.source !== undefined && patch.source !== selectedEdge.source) {
-                const point =
-                  selectedEdge.sourcePoint ??
-                  nodes.find((node) => node.id === selectedEdge.source)?.position ??
-                  [0, 0.2, 0]
-                updateEdge(
-                  selectedEdge.id,
-                  setEdgeEnd(selectedEdge, 'source', isFreeEdgeEnd(patch.source) ? null : patch.source, point),
-                )
-                return
-              }
-              if (patch.target !== undefined && patch.target !== selectedEdge.target) {
-                const point =
-                  selectedEdge.targetPoint ??
-                  nodes.find((node) => node.id === selectedEdge.target)?.position ??
-                  [2, 0.2, 0]
-                updateEdge(
-                  selectedEdge.id,
-                  setEdgeEnd(selectedEdge, 'target', isFreeEdgeEnd(patch.target) ? null : patch.target, point),
-                )
-                return
-              }
-              if (nextSource && nextTarget && nextSource === nextTarget) return
-              updateEdge(selectedEdge.id, patch)
-            }}
-            onInterrupt={(interrupted) => setEdgeInterrupted(selectedEdge.id, interrupted)}
-            onRemove={() => removeEdge(selectedEdge.id)}
-          />
-        ) : (
-          <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a vector to edit its color, size, flow, and packets.</p>
-        )}
+            <CollapsibleSection
+              title="Vectors"
+              open={sectionOpen('Vectors')}
+              onOpenChange={(open) => setSectionOpen('Vectors', open)}
+            >
+              <EdgeCreator nodes={nodes} onAdd={addEdge} onAddFree={addFreeEdge} />
+              <p className="font-mono text-[10px] leading-4 text-[var(--theme-muted)]">
+                Click a vector on the canvas to select it. Drag the center handle to reshape it, or drag either end onto a node or the canvas. An end snaps onto a node when it comes close.
+              </p>
+              <div className="space-y-1">
+                {edges.map((edge) => {
+                  const source = edgeEndLabel(edge, 'source', nodes)
+                  const target = edgeEndLabel(edge, 'target', nodes)
+                  return (
+                    <button
+                      key={edge.id}
+                      type="button"
+                      onClick={() => selectEdge(edge.id)}
+                      className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
+                        selectedEdgeId === edge.id ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)]' : 'border-[var(--theme-border)] bg-[var(--theme-panel)]/40'
+                      }`}
+                    >
+                      <span className="truncate font-mono text-[10px] text-[var(--theme-text)]">
+                        {source} → {target}
+                      </span>
+                      <span className="ml-2 shrink-0 font-mono text-[10px] text-[var(--theme-muted)]">
+                        {isFailoverEdge(edge)
+                          ? failoverIsActive(edge, interruptedEdgeIds, edges, nodes, failedNodeIds)
+                            ? 'failover on'
+                            : 'failover'
+                          : interruptedEdgeIds.includes(edge.id) ||
+                              failedNodeIds.includes(edge.source) ||
+                              failedNodeIds.includes(edge.target)
+                            ? 'interrupted'
+                            : edge.flowDirection}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </CollapsibleSection>
+
+            {selectedEdge ? (
+              <CollapsibleSection
+                title="Edit vector"
+                className="space-y-3"
+                open={sectionOpen('Edit vector')}
+                onOpenChange={(open) => setSectionOpen('Edit vector', open)}
+                action={
+                  <button type="button" onClick={() => removeEdge(selectedEdge.id)} className="rounded-md p-1 text-red-400 hover:bg-red-500/10">
+                    <Trash2 size={14} />
+                  </button>
+                }
+              >
+                <EdgeEditor
+                  edge={selectedEdge}
+                  nodes={nodes}
+                  edges={edges}
+                  interrupted={interruptedEdgeIds.includes(selectedEdge.id)}
+                  onChange={(patch) => {
+                    const nextSource = patch.source ?? selectedEdge.source
+                    const nextTarget = patch.target ?? selectedEdge.target
+                    if (patch.source !== undefined && patch.source !== selectedEdge.source) {
+                      const point =
+                        selectedEdge.sourcePoint ??
+                        nodes.find((node) => node.id === selectedEdge.source)?.position ??
+                        [0, 0.2, 0]
+                      updateEdge(
+                        selectedEdge.id,
+                        setEdgeEnd(selectedEdge, 'source', isFreeEdgeEnd(patch.source) ? null : patch.source, point),
+                      )
+                      return
+                    }
+                    if (patch.target !== undefined && patch.target !== selectedEdge.target) {
+                      const point =
+                        selectedEdge.targetPoint ??
+                        nodes.find((node) => node.id === selectedEdge.target)?.position ??
+                        [2, 0.2, 0]
+                      updateEdge(
+                        selectedEdge.id,
+                        setEdgeEnd(selectedEdge, 'target', isFreeEdgeEnd(patch.target) ? null : patch.target, point),
+                      )
+                      return
+                    }
+                    if (nextSource && nextTarget && nextSource === nextTarget) return
+                    updateEdge(selectedEdge.id, patch)
+                  }}
+                  onInterrupt={(interrupted) => setEdgeInterrupted(selectedEdge.id, interrupted)}
+                />
+              </CollapsibleSection>
+            ) : (
+              <p className="font-mono text-[10px] text-[var(--theme-muted)]">Select a vector to edit its color, size, flow, and packets.</p>
+            )}
           </>
         )}
       </div>
@@ -1111,26 +1156,19 @@ function NodeEditor({
   failed,
   onChange,
   onFail,
-  onRemove,
 }: {
   node: NodeConfig
   nodes: NodeConfig[]
   failed: boolean
   onChange: (patch: Partial<NodeConfig>) => void
   onFail: (failed: boolean) => void
-  onRemove: () => void
 }) {
   const watchOptions = primaryNodes(nodes).filter((entry) => entry.id !== node.id)
   return (
-    <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="h-3 w-3 rounded-full" style={{ background: node.color }} />
-          <span className="text-xs font-medium text-[var(--theme-text)]">Edit node</span>
-        </div>
-        <button type="button" onClick={onRemove} className="rounded-md p-1 text-red-400 hover:bg-red-500/10">
-          <Trash2 size={14} />
-        </button>
+    <>
+      <div className="flex items-center gap-2">
+        <span className="h-3 w-3 rounded-full" style={{ background: node.color }} />
+        <span className="text-xs font-medium text-[var(--theme-text)]">{node.label}</span>
       </div>
       <div>
         <FieldLabel>Label</FieldLabel>
@@ -1260,7 +1298,7 @@ function NodeEditor({
           </span>
         </p>
       </div>
-    </section>
+    </>
   )
 }
 
@@ -1330,7 +1368,6 @@ function EdgeEditor({
   interrupted,
   onChange,
   onInterrupt,
-  onRemove,
 }: {
   edge: EdgeConfig
   nodes: NodeConfig[]
@@ -1338,19 +1375,12 @@ function EdgeEditor({
   interrupted: boolean
   onChange: (patch: Partial<EdgeConfig>) => void
   onInterrupt: (interrupted: boolean) => void
-  onRemove: () => void
 }) {
   const watchOptions = primaryEdges(edges).filter((entry) => entry.id !== edge.id)
   const edgeName = (entry: EdgeConfig) => edgeDisplayName(entry, nodes)
 
   return (
-    <section className="space-y-3 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] p-3">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-[var(--theme-text)]">Edit vector</span>
-        <button type="button" onClick={onRemove} className="rounded-md p-1 text-red-400 hover:bg-red-500/10">
-          <Trash2 size={14} />
-        </button>
-      </div>
+    <>
       <div className="grid grid-cols-2 gap-2">
         <div>
           <FieldLabel>Source</FieldLabel>
@@ -1581,6 +1611,6 @@ function EdgeEditor({
       <p className="font-mono text-[10px] leading-4 text-[var(--theme-muted)]">
         Drag the canvas handles to reshape this vector. An end snaps onto a nearby node, or it can sit on the canvas.
       </p>
-    </section>
+    </>
   )
 }

@@ -1,5 +1,5 @@
 import { AlertTriangle, Box, Pause, Play, Square } from 'lucide-react'
-import { REGION_IDS, clampRegion } from '../lib/constants'
+import { clampRegion, regionGridSize, regionIds } from '../lib/constants'
 import { edgeDisplayName } from '../lib/edgeGeometry'
 import { clampAnimationDuration } from '../lib/regionAnimation'
 import { usePipelineStore } from '../store/usePipelineStore'
@@ -10,6 +10,8 @@ export function FlyoverBar() {
   const animationDuration = clampAnimationDuration(usePipelineStore((state) => state.animationDuration))
   const animationPlaying = usePipelineStore((state) => state.animationPlaying)
   const activeRegion = clampRegion(usePipelineStore((state) => state.activeRegion))
+  const regionCount = usePipelineStore((state) => state.regionCount)
+  const grid = regionGridSize(regionCount)
   const autoRotate = usePipelineStore((state) => state.autoRotate)
   const nodeSpin = usePipelineStore((state) => state.nodeSpin)
   const viewMode = usePipelineStore((state) => state.viewMode)
@@ -46,8 +48,8 @@ export function FlyoverBar() {
     <>
       <div className="pointer-events-auto absolute left-3 top-3 z-20 rounded-[8px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-panel)_94%,transparent)] p-1.5 shadow-lg">
         <div className="mb-1 px-0.5 font-mono text-[9px] text-[var(--theme-muted)]">Region {activeRegion}</div>
-        <div className="grid grid-cols-3 gap-1">
-          {REGION_IDS.map((region) => {
+        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${grid}, minmax(0, 1fr))` }}>
+          {regionIds(regionCount).map((region) => {
             const selected = region === activeRegion
             return (
               <button

@@ -13,12 +13,13 @@ import {
   clampLabelPosition,
   clampNodePosition,
   clampNodeSize,
-  REGION_IDS,
   REGION_SIZE,
-  WORLD_LIMIT,
   clampRegion,
   regionAt,
   regionCenter,
+  regionDividerOffsets,
+  regionIds,
+  worldLimit,
   snapNodeToGrid,
 } from '../lib/constants'
 import { bindCanvasMoveKeys, floorMoveFrom2D } from '../lib/canvasMove'
@@ -382,53 +383,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       else frameRegion(region)
     }
 
-    const fitView = () => {
-      const current = nodesRef.current
-      if (current.length === 0 && currentEdges().length === 0) {
-        view.scale = 28
-        view.panX = 0
-        view.panZ = 0
-        return
-      }
-      let minX = Infinity
-      let maxX = -Infinity
-      let minZ = Infinity
-      let maxZ = -Infinity
-      for (const node of current) {
-        const position = nodePosition(node)
-        minX = Math.min(minX, position[0])
-        maxX = Math.max(maxX, position[0])
-        minZ = Math.min(minZ, position[2])
-        maxZ = Math.max(maxZ, position[2])
-      }
-      for (const label of labelsRef.current) {
-        const position = labelPosition(label)
-        minX = Math.min(minX, position[0])
-        maxX = Math.max(maxX, position[0])
-        minZ = Math.min(minZ, position[2])
-        maxZ = Math.max(maxZ, position[2])
-      }
-      for (const edge of currentEdges()) {
-        const geometry = edgeCurveGeometry(edge, nodesRef.current, liveNodeMap())
-        if (!geometry) continue
-        for (const point of [geometry.start, geometry.end, geometry.mid]) {
-          minX = Math.min(minX, point[0])
-          maxX = Math.max(maxX, point[0])
-          minZ = Math.min(minZ, point[2])
-          maxZ = Math.max(maxZ, point[2])
-        }
-      }
-      const spanX = Math.max(4, maxX - minX + 3)
-      const spanZ = Math.max(4, maxZ - minZ + 3)
-      view.panX = (minX + maxX) / 2
-      view.panZ = (minZ + maxZ) / 2
-      view.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width / spanX, height / spanZ)))
-      rememberViewOrigin()
-    }
-
     const fitNodes = (framed: typeof nodesRef.current) => {
       if (framed.length === 0) {
-        fitView()
+        frameActiveRegion()
         return
       }
       let minX = Infinity
@@ -449,7 +406,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       view.scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(width / spanX, height / spanZ)))
       rememberViewOrigin()
     }
-    fitAllRef.current = () => fitView()
+    fitAllRef.current = () => frameActiveRegion()
     zoomToSelectionRef.current = () => {
       const selectedIds = selectedRef.current ?? []
       const selected = nodesRef.current.filter((node) => selectedIds.includes(node.id))
@@ -463,7 +420,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         fitNodes(nodesRef.current.filter((node) => node.id === edge.source || node.id === edge.target))
         return
       }
-      fitView()
+      frameActiveRegion()
     }
 
     const rebuildPackets = () => {
@@ -563,16 +520,16 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       ctx.globalAlpha = 0.42
       ctx.strokeStyle = '#69BFE0'
       ctx.lineWidth = 1.25
-      const inner = REGION_SIZE / 2
-      for (const edge of [-inner, inner]) {
-        const verticalStart = worldToScreen(edge, -WORLD_LIMIT)
-        const verticalEnd = worldToScreen(edge, WORLD_LIMIT)
+      const limit = worldLimit()
+      for (const edge of regionDividerOffsets()) {
+        const verticalStart = worldToScreen(edge, -limit)
+        const verticalEnd = worldToScreen(edge, limit)
         ctx.beginPath()
         ctx.moveTo(verticalStart.x, verticalStart.y)
         ctx.lineTo(verticalEnd.x, verticalEnd.y)
         ctx.stroke()
-        const horizontalStart = worldToScreen(-WORLD_LIMIT, edge)
-        const horizontalEnd = worldToScreen(WORLD_LIMIT, edge)
+        const horizontalStart = worldToScreen(-limit, edge)
+        const horizontalEnd = worldToScreen(limit, edge)
         ctx.beginPath()
         ctx.moveTo(horizontalStart.x, horizontalStart.y)
         ctx.lineTo(horizontalEnd.x, horizontalEnd.y)
@@ -582,7 +539,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       ctx.strokeStyle = contrastingLineColor(floor)
       ctx.lineWidth = 1.75
       const arm = 1.8
-      for (const region of REGION_IDS) {
+      for (const region of regionIds()) {
         const center = regionCenter(region)
         const left = worldToScreen(center.x - arm, center.z)
         const right = worldToScreen(center.x + arm, center.z)
