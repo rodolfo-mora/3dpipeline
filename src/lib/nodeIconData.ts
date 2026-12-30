@@ -23,4 +23,5 @@ export const NODE_ICON_MARKUP: Record<NodeIcon, string> = {
   "terminal": "<path d=\"M12 19h8\"/><path d=\"m4 17 6-6-6-6\"/>",
   "hard-drive": "<path d=\"M10 16h.01\"/><path d=\"M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/><path d=\"M21.946 12.013H2.054\"/><path d=\"M6 16h.01\"/>",
   "gauge": "<path d=\"m12 14 4-4\"/><path d=\"M3.34 19a10 10 0 1 1 17.32 0\"/>",
+  "proxy": "<path d=\"M2 12h4\"/><path d=\"m4.5 9.5 2.5 2.5-2.5 2.5\"/><rect width=\"7\" height=\"10\" x=\"8.5\" y=\"7\" rx=\"1.5\"/><path d=\"M16 12h4\"/><path d=\"m18 9.5 2.5 2.5-2.5 2.5\"/>",
 }

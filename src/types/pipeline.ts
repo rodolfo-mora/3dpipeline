@@ -16,6 +16,7 @@ export const NODE_SHAPES = [
   'cloud',
   'agent',
   'stream',
+  'proxy',
 ] as const
 
 export type NodeShape = (typeof NODE_SHAPES)[number]
@@ -43,6 +44,7 @@ export const NODE_ICONS = [
   'terminal',
   'hard-drive',
   'gauge',
+  'proxy',
 ] as const
 
 export type NodeIcon = (typeof NODE_ICONS)[number]

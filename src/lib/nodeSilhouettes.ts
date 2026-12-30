@@ -20,6 +20,7 @@ const SHAPE_EXTENT: Record<NodeShape, number> = {
   cloud: 0.7,
   agent: 0.8,
   stream: 0.78,
+  proxy: 0.96,
 }
 
 const SHAPE_OFFSET: Partial<Record<NodeShape, readonly [number, number]>> = {
@@ -560,6 +561,33 @@ function plotterFrom(plot: Plot, offsetX: number, offsetY: number): Plot {
   return (x, y) => plot(x - offsetX, y - offsetY)
 }
 
+function drawProxyArrow(ctx: CanvasRenderingContext2D, plot: Plot, x: number): void {
+  const arrowPlot = rotated(plot, x, 0, 0)
+  const path = new Path2D()
+  move(path, arrowPlot, -0.2, 0.12)
+  line(path, arrowPlot, 0.04, 0.12)
+  line(path, arrowPlot, 0.04, 0.26)
+  line(path, arrowPlot, 0.26, 0)
+  line(path, arrowPlot, 0.04, -0.26)
+  line(path, arrowPlot, 0.04, -0.12)
+  line(path, arrowPlot, -0.2, -0.12)
+  path.closePath()
+  paint(ctx, path)
+}
+
+function drawProxy(ctx: CanvasRenderingContext2D, plot: Plot): void {
+  drawProxyArrow(ctx, plot, -0.58)
+  const body = new Path2D()
+  roundedRect(body, rotated(plot, 0, 0, 0), 0.62, 0.7, 0.12)
+  move(body, plot, 0, 0.2)
+  line(body, plot, 0.16, 0)
+  line(body, plot, 0, -0.2)
+  line(body, plot, -0.16, 0)
+  body.closePath()
+  paint(ctx, body)
+  drawProxyArrow(ctx, plot, 0.58)
+}
+
 function drawAgent(ctx: CanvasRenderingContext2D, plot: Plot): void {
   const head = new Path2D()
   roundedRect(head, rotated(plot, 0, 0.16, 0), 0.68, 0.52, 0.14)
@@ -654,5 +682,8 @@ export function drawNodeSilhouette(
       return
     case 'stream':
       drawStream(ctx, plot)
+      return
+    case 'proxy':
+      drawProxy(ctx, plot)
   }
 }

@@ -560,6 +560,46 @@ function createStreamGeometry(): THREE.BufferGeometry {
   return geometry
 }
 
+function createProxyBodyShape(): THREE.Shape {
+  const shape = createRoundedRectShape(0.62, 0.7, 0.12)
+  const hole = new THREE.Path()
+  hole.moveTo(0, 0.2)
+  hole.lineTo(0.16, 0)
+  hole.lineTo(0, -0.2)
+  hole.lineTo(-0.16, 0)
+  hole.closePath()
+  shape.holes.push(hole)
+  return shape
+}
+
+function createProxyArrowShape(): THREE.Shape {
+  const shape = new THREE.Shape()
+  shape.moveTo(-0.2, 0.12)
+  shape.lineTo(0.04, 0.12)
+  shape.lineTo(0.04, 0.26)
+  shape.lineTo(0.26, 0)
+  shape.lineTo(0.04, -0.26)
+  shape.lineTo(0.04, -0.12)
+  shape.lineTo(-0.2, -0.12)
+  shape.closePath()
+  return shape
+}
+
+function createProxyGeometry(): THREE.BufferGeometry {
+  const geometry = mergeNodeGeometries([
+    placeNodePart(createProxyArrowShape(), -0.58, 0, 0),
+    placeNodePart(createProxyBodyShape(), 0, 0, 0),
+    placeNodePart(createProxyArrowShape(), 0.58, 0, 0),
+  ])
+  geometry.computeBoundingBox()
+  const center = new THREE.Vector3()
+  geometry.boundingBox?.getCenter(center)
+  geometry.translate(-center.x, -center.y, -center.z)
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
 function createArrowGeometry(size: number): THREE.BufferGeometry {
   const head = new THREE.ConeGeometry(size * 0.95, size * 1.8, 14)
   head.translate(0, size * 0.7, 0)
@@ -692,6 +732,8 @@ export function createNodeGeometry(shape: NodeShape): THREE.BufferGeometry {
       return createAgentGeometry()
     case 'stream':
       return createStreamGeometry()
+    case 'proxy':
+      return createProxyGeometry()
   }
 }
 

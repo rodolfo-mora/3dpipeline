@@ -8,6 +8,7 @@ import { failoverNodeIsActive, normalizeNodeFailoverFields, watchedIds } from '.
 import { searchTopology } from '../src/lib/search.ts'
 import { topologyToSvg } from '../src/lib/svgExport.ts'
 import { MAX_IMPORT_BYTES, MAX_PIPELINE_NODES } from '../src/lib/constants.ts'
+import { applyNodeTypeQuantity } from '../src/lib/nodeQuantity.ts'
 import { parsePipelineJson } from '../src/lib/validation.ts'
 import type { EdgeConfig, NodeConfig } from '../src/types/pipeline.ts'
 
@@ -112,6 +113,21 @@ test('import JSON clamps packet speed and drops unknown fields', () => {
   assert.equal(snapshot.spinSpeed, 3)
   assert.equal('extra' in (snapshot.nodes[0] ?? {}), false)
   assert.equal('packetBomb' in snapshot, false)
+})
+
+test('Proxy nodes use the proxy shape and icon', () => {
+  const created = applyNodeTypeQuantity([], [], 'Proxy', 1, 5)
+  assert.equal('error' in created, false)
+  if ('error' in created) return
+  assert.equal(created.nodes[0]?.shape, 'proxy')
+  assert.equal(created.nodes[0]?.icon, 'proxy')
+  assert.equal(created.nodes[0]?.nodeType, 'Proxy')
+
+  const snapshot = parsePipelineJson(
+    topologyJson([node('p', 0, 0, { label: 'Proxy', shape: 'proxy', icon: 'proxy', nodeType: 'Proxy' })], []),
+  )
+  assert.equal(snapshot.nodes[0]?.shape, 'proxy')
+  assert.equal(snapshot.nodes[0]?.icon, 'proxy')
 })
 
 test('import JSON rejects oversized files, graphs, and labels', () => {

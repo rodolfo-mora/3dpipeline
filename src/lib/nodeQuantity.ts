@@ -1,14 +1,21 @@
 import { OBSERVABILITY_PRESET, STARTER_PRESET } from '../data/presets'
 import { clampNodePosition, clampRegion, regionAt, regionCenter } from './constants'
 import { createId } from './ids'
-import type { EdgeConfig, NodeConfig, Vec3 } from '../types/pipeline'
+import type { EdgeConfig, NodeConfig, NodeIcon, NodeShape, Vec3 } from '../types/pipeline'
 
 export const MIN_NODE_QUANTITY = 1
 export const MAX_NODE_QUANTITY = 16
 
 const CATALOG_NODES = [...OBSERVABILITY_PRESET.nodes, ...STARTER_PRESET.nodes]
 
-export const BUILTIN_NODE_TYPES = ['Kafka'] as const
+export const BUILTIN_NODE_TYPES = ['Kafka', 'Proxy'] as const
+
+function builtinAppearance(typeName: string): { shape: NodeShape; icon?: NodeIcon } {
+  const key = typeKey(typeName)
+  if (key === 'kafka') return { shape: 'stream' }
+  if (key === 'proxy') return { shape: 'proxy', icon: 'proxy' }
+  return { shape: 'box' }
+}
 
 export function clampNodeQuantity(value: number): number {
   if (!Number.isFinite(value)) return MIN_NODE_QUANTITY
@@ -69,22 +76,26 @@ function templateForType(nodes: NodeConfig[], typeName: string): NodeConfig {
   const catalog = CATALOG_NODES.find((node) => typeKey(node.label) === typeKey(typeName))
   if (catalog) {
     const { kind: _kind, failoverFor: _failoverFor, failoverForIds: _failoverForIds, ...template } = structuredClone(catalog)
+    const appearance = builtinAppearance(catalog.label)
     return {
       ...template,
       id: createId('node'),
       nodeType: catalog.label,
       label: catalog.label,
-      shape: typeKey(catalog.label) === 'kafka' ? 'stream' : template.shape,
+      shape: appearance.shape === 'box' ? template.shape : appearance.shape,
+      ...(appearance.icon && !template.icon ? { icon: appearance.icon } : {}),
     }
   }
 
+  const appearance = builtinAppearance(typeName)
   return {
     id: createId('node'),
     nodeType: typeName,
     label: typeName,
-    subtitle: 'Custom service',
+    subtitle: typeKey(typeName) === 'proxy' ? 'Traffic relay' : 'Custom service',
     color: '#69BFE0',
-    shape: typeKey(typeName) === 'kafka' ? 'stream' : 'box',
+    shape: appearance.shape,
+    ...(appearance.icon ? { icon: appearance.icon } : {}),
     position: [0, 0.2, 0],
   }
 }
