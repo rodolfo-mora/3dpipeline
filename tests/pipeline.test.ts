@@ -8,6 +8,7 @@ import { failoverNodeIsActive, normalizeNodeFailoverFields, watchedIds } from '.
 import { searchTopology } from '../src/lib/search.ts'
 import { topologyToSvg } from '../src/lib/svgExport.ts'
 import { MAX_IMPORT_BYTES, MAX_PIPELINE_NODES } from '../src/lib/constants.ts'
+import { canvasMoveKey, floorMoveFrom2D, floorMoveFromOrbit } from '../src/lib/canvasMove.ts'
 import { applyNodeTypeQuantity } from '../src/lib/nodeQuantity.ts'
 import { parsePipelineJson } from '../src/lib/validation.ts'
 import type { EdgeConfig, NodeConfig } from '../src/types/pipeline.ts'
@@ -113,6 +114,22 @@ test('import JSON clamps packet speed and drops unknown fields', () => {
   assert.equal(snapshot.spinSpeed, 3)
   assert.equal('extra' in (snapshot.nodes[0] ?? {}), false)
   assert.equal('packetBomb' in snapshot, false)
+})
+
+test('WASD pans the 2D and 3D views', () => {
+  const up = floorMoveFrom2D(new Set(['w']), 4)
+  assert.equal(up.x, 0)
+  assert.equal(up.z, -4)
+  const right2d = floorMoveFrom2D(new Set(['d']), 4)
+  assert.equal(right2d.x, 4)
+  assert.equal(right2d.z, 0)
+  const forward = floorMoveFromOrbit(0, new Set(['w']), 4)
+  assert.equal(Number(forward.x.toFixed(5)), 0)
+  assert.equal(Number(forward.z.toFixed(5)), -4)
+  const right = floorMoveFromOrbit(0, new Set(['d']), 4)
+  assert.equal(Number(right.x.toFixed(5)), 4)
+  assert.equal(Number(right.z.toFixed(5)), 0)
+  assert.equal(canvasMoveKey({ key: 'w', metaKey: true, ctrlKey: false, altKey: false } as KeyboardEvent), null)
 })
 
 test('Proxy nodes use the proxy shape and icon', () => {

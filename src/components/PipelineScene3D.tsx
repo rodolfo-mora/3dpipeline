@@ -30,8 +30,10 @@ import {
   REGION_SIZE,
   WORLD_LIMIT,
   clampRegion,
+  clampWorldCoord,
   regionCenter,
 } from '../lib/constants'
+import { bindCanvasMoveKeys, floorMoveFromOrbit } from '../lib/canvasMove'
 import { nodeIconImage } from '../lib/nodeIcons'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
 import {
@@ -604,6 +606,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
     let cameraSaveTimer = 0
     let lastCameraSave = 0
+    const canvasMove = bindCanvasMoveKeys()
     const animationPlayback = { active: false, baseRadius: orbit.radius }
     const applyOrbit = () => {
       applyCamera(camera, orbit)
@@ -1087,7 +1090,11 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         ? nodeSpinSpeedRef.current
         : DEFAULT_SPIN_SPEED
 
-      const animationState = usePipelineStore.getState()
+      let animationState = usePipelineStore.getState()
+      if (animationState.animationPlaying && canvasMove.held.size > 0) {
+        animationState.stopRegionAnimation()
+        animationState = usePipelineStore.getState()
+      }
       if (animationState.animationPlaying) {
         if (!animationPlayback.active) {
           animationPlayback.active = true
@@ -1114,7 +1121,18 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (sample.done) animationState.finishRegionAnimation()
       } else {
         animationPlayback.active = false
-        if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !labelDrag && !marquee) {
+        const moving = canvasMove.held.size > 0
+        if (moving) {
+          const speed = Math.max(8, orbit.radius * 0.85) * (canvasMove.boosted() ? 1.8 : 1)
+          const step = floorMoveFromOrbit(orbit.theta, canvasMove.held, speed * delta)
+          orbit.targetX = clampWorldCoord(orbit.targetX + step.x)
+          orbit.targetZ = clampWorldCoord(orbit.targetZ + step.z)
+          applyOrbit()
+          saveCameraView()
+          if (nodeDrag) applyDraggedNodePosition(orbit.lastX, orbit.lastY)
+          else if (labelDrag) applyDraggedLabelPosition(orbit.lastX, orbit.lastY)
+          else if (edgeDrag) applyDraggedEdge(orbit.lastX, orbit.lastY)
+        } else if (autoRotateRef.current && !orbit.dragging && !nodeDrag && !labelDrag && !marquee) {
           orbit.theta += 0.0016 * spin * (trafficModeRef.current === 'high' ? 1.35 : 1)
           applyOrbit()
           if (performance.now() - lastCameraSave > 1200) saveCameraView()
@@ -2045,6 +2063,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       saveCameraView(true)
       window.clearTimeout(cameraSaveTimer)
       window.cancelAnimationFrame(frameId)
+      canvasMove.dispose()
       rebuildRef.current = null
       applyNodeSizeRef.current = null
       rebuildEdgesRef.current = null

@@ -324,8 +324,8 @@ export default function App() {
               {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
               <div className={`pointer-events-none absolute left-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block ${toolbarVisible ? 'top-3' : 'top-10'}`}>
                 {viewMode === '2d'
-                  ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · Scroll to zoom'
-                  : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · Scroll to zoom'}
+                  ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · WASD to move · Scroll to zoom'
+                  : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · WASD to move · Scroll to zoom'}
               </div>
               {alertActive && (
                 <div className={`pointer-events-none absolute right-3 rounded-full border border-[#F27570]/50 bg-[#F27570]/10 px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-[#F27570] ${toolbarVisible ? 'top-3' : 'top-10'}`}>

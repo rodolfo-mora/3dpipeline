@@ -21,6 +21,7 @@ import {
   regionCenter,
   snapNodeToGrid,
 } from '../lib/constants'
+import { bindCanvasMoveKeys, floorMoveFrom2D } from '../lib/canvasMove'
 import {
   resolveNodeSpacing,
   spacingMarkTicks,
@@ -325,6 +326,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     let panLastX = 0
     let panLastY = 0
     let lastTs = performance.now()
+    let lastPointerX = 0
+    let lastPointerY = 0
+    const canvasMove = bindCanvasMoveKeys()
     const animationPlayback = { active: false, baseScale: 28 }
 
     const nodePosition = (node: NodeConfig): Vec3 => liveNodes.current[node.id] ?? node.position
@@ -810,7 +814,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (packet.t > 1) packet.t -= 1
         if (packet.t < 0) packet.t += 1
       }
-      const animationState = usePipelineStore.getState()
+      let animationState = usePipelineStore.getState()
+      if (animationState.animationPlaying && canvasMove.held.size > 0) {
+        animationState.stopRegionAnimation()
+        animationState = usePipelineStore.getState()
+      }
       if (animationState.animationPlaying) {
         if (!animationPlayback.active) {
           animationPlayback.active = true
@@ -836,6 +844,16 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (sample.done) animationState.finishRegionAnimation()
       } else {
         animationPlayback.active = false
+        if (canvasMove.held.size > 0) {
+          const speed = (420 / Math.max(view.scale, 1)) * (canvasMove.boosted() ? 1.8 : 1)
+          const step = floorMoveFrom2D(canvasMove.held, speed * delta)
+          view.panX += step.x
+          view.panZ += step.z
+          rememberViewOrigin()
+          if (nodeDrag || labelDrag || edgeDrag) {
+            onPointerMove({ clientX: lastPointerX, clientY: lastPointerY } as PointerEvent)
+          }
+        }
       }
       draw(ts / 1000)
     }
@@ -981,6 +999,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     const onPointerDown = (event: PointerEvent) => {
+      lastPointerX = event.clientX
+      lastPointerY = event.clientY
       if (event.button === 1) return
       try {
         canvas.setPointerCapture(event.pointerId)
@@ -1112,6 +1132,8 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
 
     const onPointerMove = (event: PointerEvent) => {
+      lastPointerX = event.clientX
+      lastPointerY = event.clientY
       if (edgeDrag) {
         const grab = screenToWorld(event.clientX, event.clientY)
         const geometry = edgeGeometryOf(edgeDrag.origin)
@@ -1392,6 +1414,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       fitAllRef.current = null
       zoomToSelectionRef.current = null
       window.cancelAnimationFrame(frameId)
+      canvasMove.dispose()
       observer.disconnect()
       unsubscribe()
       stopHydration()
