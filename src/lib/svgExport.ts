@@ -1,3 +1,4 @@
+import { detailViewMarkSvg } from './detailViewMark'
 import { edgeCurveGeometry, sampleEdgeCurve } from './edgeGeometry'
 import type { EdgeConfig, GroupLabel, NodeConfig } from '../types/pipeline'
 
@@ -55,8 +56,10 @@ export function topologyToSvg(
   const nodeMarkup = nodes
     .map((node) => {
       const point = project(node.position[0], node.position[2])
+      const mark = node.hasDetailView ? detailViewMarkSvg(point.x + 9, point.y - 9) : ''
       return `<g>
         <circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="10" fill="${escapeXml(node.color)}" />
+        ${mark}
         <text x="${point.x.toFixed(1)}" y="${(point.y + 22).toFixed(1)}" text-anchor="middle" fill="${escapeXml(options.labelColor)}" font-family="ui-monospace, monospace" font-size="11">${escapeXml(node.label)}</text>
       </g>`
     })

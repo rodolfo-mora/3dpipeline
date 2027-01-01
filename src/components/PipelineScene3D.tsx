@@ -32,6 +32,7 @@ import {
   regionCenter,
   regionDividerOffsets,
   regionIds,
+  setRegionLayout,
   worldLimit,
 } from '../lib/constants'
 import { bindCanvasMoveKeys, floorMoveFromOrbit } from '../lib/canvasMove'
@@ -82,6 +83,8 @@ import {
   setNodeShaderTime,
 } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
+import { canOpenDetailView } from '../lib/detailViews'
+import { paintDetailViewMark } from '../lib/detailViewMark'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   DEFAULT_RESPONSE_COLOR,
@@ -135,6 +138,7 @@ interface NodeRuntime {
   pulseRing?: THREE.Mesh
   alertRing?: THREE.Mesh
   icon?: THREE.Sprite
+  detailMark?: THREE.Sprite
   baseEmissive: number
 }
 
@@ -531,6 +535,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       gridMaterial.opacity = 0.78
     }
     scene.add(grid)
+    setRegionLayout(usePipelineStore.getState().regionCount)
     let regionGuides = createRegionGuides()
     scene.add(regionGuides)
     let regionCenterMarks = createRegionCenterMarks(initialFloor)
@@ -656,6 +661,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (state.cameraSyncId !== previous.cameraSyncId) applyStoredCamera()
     })
     const rebuildRegionLayout = (floorValue: string) => {
+      setRegionLayout(usePipelineStore.getState().regionCount)
       scene.remove(regionGuides)
       scene.remove(regionCenterMarks)
       regionGuides.geometry.dispose()
@@ -835,6 +841,29 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
         group.add(visual, contactShadow)
 
+        let detailMark: THREE.Sprite | undefined
+        if (node.hasDetailView) {
+          const canvasMark = document.createElement('canvas')
+          canvasMark.width = 64
+          canvasMark.height = 64
+          const markCtx = canvasMark.getContext('2d')
+          if (markCtx) paintDetailViewMark(markCtx, 64)
+          const texture = new THREE.CanvasTexture(canvasMark)
+          detailMark = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: texture,
+              transparent: true,
+              depthTest: false,
+            }),
+          )
+          const size = nodeSizeRef.current
+          detailMark.scale.set(0.58 * size, 0.58 * size, 1)
+          detailMark.position.set(0, 1.32 * size, 0)
+          detailMark.userData.nodeId = node.id
+          detailMark.renderOrder = 5
+          group.add(detailMark)
+        }
+
         let pulseRing: THREE.Mesh | undefined
         if (node.hasPulseRing && node.id === 'otel') {
           pulseRing = new THREE.Mesh(
@@ -871,6 +900,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           pulseRing,
           alertRing,
           icon,
+          detailMark,
           baseEmissive: 0.06,
         })
       }
@@ -1019,6 +1049,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       for (const runtime of nodeRuntimes) {
         runtime.visual.scale.setScalar(size)
         runtime.contactShadow.scale.set(size, size, 1)
+        if (runtime.detailMark) {
+          runtime.detailMark.scale.set(0.58 * size, 0.58 * size, 1)
+          runtime.detailMark.position.set(0, 1.32 * size, 0)
+        }
       }
     }
 
@@ -1222,6 +1256,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         }
         if (wireMaterial instanceof THREE.MeshBasicMaterial) {
           wireMaterial.opacity = 0
+        }
+        if (runtime.detailMark) {
+          const material = runtime.detailMark.material
+          if (material instanceof THREE.SpriteMaterial) {
+            material.opacity = failed || standby || dimmed ? 0.35 : 1
+          }
         }
         if (runtime.pulseRing) {
           const pulse = 1 + Math.sin(elapsed * 2.4 * load) * 0.12
@@ -1449,7 +1489,9 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const pickNode = (clientX: number, clientY: number) => {
       setPointerFromEvent(clientX, clientY)
-      const meshes = nodeRuntimes.flatMap((runtime) => [runtime.body, runtime.wire])
+      const meshes = nodeRuntimes.flatMap((runtime) =>
+        runtime.detailMark ? [runtime.body, runtime.wire, runtime.detailMark] : [runtime.body, runtime.wire],
+      )
       const hits = raycaster.intersectObjects(meshes, false)
       const hit = hits[0]
       const nodeId = hit?.object.userData.nodeId
@@ -1914,6 +1956,16 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
           Boolean(pickNodeAt(event.clientX, event.clientY)) ||
           Boolean(pickEdge(event.clientX, event.clientY)) ||
           Boolean(selectedEdge && pickEdgeHandle(event.clientX, event.clientY, selectedEdge))
+        if (usePipelineStore.getState().embedMode) {
+          const hoveringId = pickNodeAt(event.clientX, event.clientY)?.nodeId
+          const hoveringNode = nodesRef.current.find((entry) => entry.id === hoveringId)
+          canvas.style.cursor = canOpenDetailView(hoveringNode, usePipelineStore.getState().detailNodeId)
+            ? 'pointer'
+            : hovering
+              ? 'grab'
+              : 'default'
+          return
+        }
         canvas.style.cursor = hovering ? 'grab' : 'default'
         return
       }
@@ -2010,6 +2062,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       orbit.dragging = false
       canvas.style.cursor = 'default'
       if (wasDrag) saveCameraView(true)
+      if (!wasDrag && usePipelineStore.getState().embedMode) {
+        const picked = pickNodeAt(event.clientX, event.clientY)
+        const node = nodesRef.current.find((entry) => entry.id === picked?.nodeId)
+        if (picked && canOpenDetailView(node, usePipelineStore.getState().detailNodeId)) {
+          usePipelineStore.getState().enterDetailView(picked.nodeId)
+        }
+        return
+      }
       if (!wasDrag && !usePipelineStore.getState().embedMode) {
         hitTest(event.clientX, event.clientY, additiveSelect(event))
       }
@@ -2086,6 +2146,12 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     canvas.addEventListener('pointerup', onPointerUpCapture)
     canvas.addEventListener('pointercancel', onPointerUpCapture)
     canvas.addEventListener('wheel', onWheel, { passive: false })
+    const onDoubleClick = (event: MouseEvent) => {
+      const picked = pickNodeAt(event.clientX, event.clientY)
+      if (!picked) return
+      usePipelineStore.getState().enterDetailView(picked.nodeId)
+    }
+    canvas.addEventListener('dblclick', onDoubleClick)
 
     const resizeObserver = new ResizeObserver(resize)
     resizeObserver.observe(container)
@@ -2124,6 +2190,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
       canvas.removeEventListener('pointerup', onPointerUpCapture)
       canvas.removeEventListener('pointercancel', onPointerUpCapture)
       canvas.removeEventListener('wheel', onWheel)
+      canvas.removeEventListener('dblclick', onDoubleClick)
       clearGroup(nodesGroup)
       clearGroup(edgesGroup)
       clearGroup(packetsGroup)
@@ -2276,6 +2343,7 @@ function nodeVisualSignature(nodes: NodeConfig[]): string {
         node.shape,
         node.color,
         node.hasPulseRing ? '1' : '0',
+        node.hasDetailView ? '1' : '0',
         node.position[0],
         node.position[1],
         node.position[2],

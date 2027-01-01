@@ -276,6 +276,9 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const addNode = usePipelineStore((state) => state.addNode)
   const setNodeTypeQuantity = usePipelineStore((state) => state.setNodeTypeQuantity)
   const activeRegion = usePipelineStore((state) => state.activeRegion)
+  const detailNodeId = usePipelineStore((state) => state.detailNodeId)
+  const setNodeDetailView = usePipelineStore((state) => state.setNodeDetailView)
+  const enterDetailView = usePipelineStore((state) => state.enterDetailView)
   const updateNode = usePipelineStore((state) => state.updateNode)
   const removeNode = usePipelineStore((state) => state.removeNode)
   const addEdge = usePipelineStore((state) => state.addEdge)
@@ -902,7 +905,9 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
                         ? failoverNodeIsActive(node, nodes, edges, failedNodeIds, interruptedEdgeIds)
                           ? 'failover on'
                           : 'failover'
-                        : node.shape}
+                        : node.hasDetailView
+                          ? 'detail'
+                          : node.shape}
                   </span>
                 </button>
               ))}
@@ -966,8 +971,11 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
                   node={selectedNode}
                   nodes={nodes}
                   failed={failedNodeIds.includes(selectedNode.id)}
+                  allowDetailView={!detailNodeId}
                   onChange={(patch) => updateNode(selectedNode.id, patch)}
                   onFail={(failed) => setNodeFailed(selectedNode.id, failed)}
+                  onToggleDetailView={(enabled) => setNodeDetailView(selectedNode.id, enabled)}
+                  onOpenDetailView={() => enterDetailView(selectedNode.id)}
                 />
               </CollapsibleSection>
             ) : (
@@ -1154,14 +1162,20 @@ function NodeEditor({
   node,
   nodes,
   failed,
+  allowDetailView,
   onChange,
   onFail,
+  onToggleDetailView,
+  onOpenDetailView,
 }: {
   node: NodeConfig
   nodes: NodeConfig[]
   failed: boolean
+  allowDetailView: boolean
   onChange: (patch: Partial<NodeConfig>) => void
   onFail: (failed: boolean) => void
+  onToggleDetailView: (enabled: boolean) => void
+  onOpenDetailView: () => void
 }) {
   const watchOptions = primaryNodes(nodes).filter((entry) => entry.id !== node.id)
   return (
@@ -1289,6 +1303,27 @@ function NodeEditor({
           Pulse ring
         </label>
       </div>
+      {allowDetailView && (
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 font-mono text-[10px] text-[var(--theme-text)]">
+            <input
+              type="checkbox"
+              checked={Boolean(node.hasDetailView)}
+              onChange={(event) => onToggleDetailView(event.target.checked)}
+            />
+            Detailed view
+          </label>
+          {node.hasDetailView && (
+            <button
+              type="button"
+              onClick={onOpenDetailView}
+              className="h-8 w-full rounded-md border border-[var(--theme-accent)] font-mono text-[10px] text-[var(--theme-accent)]"
+            >
+              Open detailed view
+            </button>
+          )}
+        </div>
+      )}
       <div>
         <FieldLabel>Position</FieldLabel>
         <p className="rounded-md border border-[var(--theme-border)] bg-[var(--theme-panel)] px-2 py-2 font-mono text-[10px] leading-5 text-[var(--theme-muted)]">

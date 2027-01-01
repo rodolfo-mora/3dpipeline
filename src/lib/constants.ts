@@ -240,6 +240,7 @@ export const DEFAULT_PACKET_SHAPE = 'sphere'
 export const MAX_IMPORT_BYTES = 1_000_000
 export const MAX_PIPELINE_NODES = 256
 export const MAX_PIPELINE_EDGES = 512
+export const MAX_DETAIL_VIEWS = 32
 export const MAX_PIPELINE_GROUP_LABELS = 128
 export const MAX_PIPELINE_INCIDENT_STEPS = 40
 export const MAX_PIPELINE_ID_LENGTH = 80

@@ -19,6 +19,11 @@ import {
 import { canvasMoveKey, floorMoveFrom2D, floorMoveFromOrbit } from '../src/lib/canvasMove.ts'
 import { applyNodeTypeQuantity } from '../src/lib/nodeQuantity.ts'
 import { parsePipelineJson } from '../src/lib/validation.ts'
+import {
+  captureDetailCanvas,
+  pruneDetailViews,
+  writeDetailCanvas,
+} from '../src/lib/detailViews.ts'
 import type { EdgeConfig, NodeConfig } from '../src/types/pipeline.ts'
 
 function node(id: string, x: number, z: number, extra: Partial<NodeConfig> = {}): NodeConfig {
@@ -117,6 +122,12 @@ test('incident steps and search stay usable', () => {
   assert.equal(hits[0]?.id, 'k')
   const svg = topologyToSvg([node('a', 0, 0)], [], [], { backgroundColor: '#070c0e', labelColor: '#EDE6D9' })
   assert.match(svg, /<svg /)
+  assert.doesNotMatch(svg, /data-detail-view-mark/)
+  const marked = topologyToSvg([node('vm', 0, 0, { hasDetailView: true })], [], [], {
+    backgroundColor: '#070c0e',
+    labelColor: '#EDE6D9',
+  })
+  assert.match(marked, /data-detail-view-mark/)
 })
 
 function topologyJson(nodes: NodeConfig[], edges: EdgeConfig[], extra: Record<string, unknown> = {}): string {
@@ -203,6 +214,63 @@ test('Proxy nodes use the proxy shape and icon', () => {
   )
   assert.equal(snapshot.nodes[0]?.shape, 'proxy')
   assert.equal(snapshot.nodes[0]?.icon, 'proxy')
+})
+
+test('import JSON keeps detailed views and rejects orphan canvases', () => {
+  setRegionLayout(9)
+  const snapshot = parsePipelineJson(
+    topologyJson(
+      [node('vm', 0, 0, { label: 'VictoriaMetrics', hasDetailView: true })],
+      [],
+      {
+        regionCount: 9,
+        detailViews: {
+          vm: {
+            nodes: [node('cpu', 90, 0, { label: 'CPU', hasDetailView: true })],
+            edges: [],
+            groupLabels: [],
+          },
+        },
+      },
+    ),
+  )
+  assert.equal(snapshot.nodes[0]?.hasDetailView, true)
+  assert.equal(snapshot.detailViews?.vm?.nodes[0]?.label, 'CPU')
+  assert.equal(snapshot.detailViews?.vm?.nodes[0]?.hasDetailView, undefined)
+  assert.equal(snapshot.detailViews?.vm?.nodes[0]?.position[0], 16)
+  const views = writeDetailCanvas(
+    snapshot.detailViews ?? {},
+    'vm',
+    captureDetailCanvas(
+      [...(snapshot.detailViews?.vm?.nodes ?? []), node('mem', 1, 1, { label: 'Memory' })],
+      [],
+      [],
+      null,
+    ),
+  )
+  assert.equal(views.vm?.nodes.length, 2)
+  assert.equal(snapshot.nodes[0]?.label, 'VictoriaMetrics')
+  assert.equal(pruneDetailViews(views, snapshot.nodes).vm?.nodes.length, 2)
+  assert.throws(
+    () =>
+      parsePipelineJson(
+        topologyJson([node('vm', 0, 0)], [], {
+          detailViews: { missing: { nodes: [], edges: [] } },
+        }),
+      ),
+    /valid nodes and edges/,
+  )
+  const overflow = Array.from({ length: MAX_PIPELINE_NODES + 1 }, (_, index) => node(`d${index}`, 0, 0))
+  assert.throws(
+    () =>
+      parsePipelineJson(
+        topologyJson([node('vm', 0, 0, { hasDetailView: true })], [], {
+          detailViews: { vm: { nodes: overflow, edges: [] } },
+        }),
+      ),
+    /valid nodes and edges/,
+  )
+  setRegionLayout(9)
 })
 
 test('import JSON rejects oversized files, graphs, and labels', () => {

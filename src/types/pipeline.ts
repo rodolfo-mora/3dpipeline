@@ -98,6 +98,7 @@ export interface NodeConfig {
   kind?: NodeKind
   failoverFor?: string
   failoverForIds?: string[]
+  hasDetailView?: boolean
 }
 
 export interface EdgeConfig {
@@ -142,10 +143,18 @@ export interface IncidentStep {
   failedNodeIds: string[]
 }
 
+export interface DetailCanvas {
+  nodes: NodeConfig[]
+  edges: EdgeConfig[]
+  groupLabels?: GroupLabel[]
+  cameraView?: CameraView | null
+}
+
 export interface PipelineSnapshot {
   nodes: NodeConfig[]
   edges: EdgeConfig[]
   groupLabels?: GroupLabel[]
+  detailViews?: Record<string, DetailCanvas>
   backgroundColor?: string
   floorColor?: string
   labelColor?: string

@@ -3,6 +3,7 @@ import {
   NODE_ICONS,
   NODE_SHAPES,
   type CameraView,
+  type DetailCanvas,
   type EdgeConfig,
   type FlowDirection,
   type GroupLabel,
@@ -22,6 +23,7 @@ import {
   DEFAULT_LABEL_FONT_SIZE,
   DEFAULT_NODE_SIZE,
   MAX_IMPORT_BYTES,
+  MAX_DETAIL_VIEWS,
   MAX_PIPELINE_EDGES,
   MAX_PIPELINE_GROUP_LABELS,
   MAX_PIPELINE_ID_LENGTH,
@@ -40,6 +42,7 @@ import {
   DEFAULT_REGION_COUNT,
   clampRegionCount,
   clampSpinSpeed,
+  getRegionCount,
   setRegionLayout,
 } from './constants'
 import { isGroupLabel, pruneGroupLabels } from './groupLabels'
@@ -48,6 +51,7 @@ import { normalizeIncidentSteps } from './incidents'
 import { isNodeKind, normalizeFailureIntervalRange } from './nodeFailover'
 import { isLineStyle, isPacketShape, normalizeEdges, normalizeNodes } from './links'
 import { MAX_ANIMATION_STOPS, clampAnimationDuration, clampAnimationStops } from './regionAnimation'
+import { pruneDetailViews, stripInnerDetailFlags } from './detailViews'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -139,7 +143,48 @@ export function isNodeConfig(value: unknown): value is NodeConfig {
     (value.hasAlertRing === undefined || typeof value.hasAlertRing === 'boolean') &&
     (value.kind === undefined || isNodeKind(value.kind)) &&
     (value.failoverFor === undefined || isBoundedString(value.failoverFor, MAX_PIPELINE_ID_LENGTH)) &&
-    (value.failoverForIds === undefined || isIdList(value.failoverForIds, MAX_PIPELINE_NODES))
+    (value.failoverForIds === undefined || isIdList(value.failoverForIds, MAX_PIPELINE_NODES)) &&
+    (value.hasDetailView === undefined || typeof value.hasDetailView === 'boolean')
+  )
+}
+
+function isDetailCanvas(value: unknown): value is DetailCanvas {
+  if (!isRecord(value)) return false
+  if (!Array.isArray(value.nodes) || !Array.isArray(value.edges)) return false
+  if (value.nodes.length > MAX_PIPELINE_NODES || value.edges.length > MAX_PIPELINE_EDGES) return false
+  if (!value.nodes.every(isNodeConfig) || !value.edges.every(isEdgeConfig)) return false
+  if (value.cameraView !== undefined && value.cameraView !== null && !isCameraView(value.cameraView)) return false
+  if (
+    value.groupLabels !== undefined &&
+    (!Array.isArray(value.groupLabels) ||
+      value.groupLabels.length > MAX_PIPELINE_GROUP_LABELS ||
+      !value.groupLabels.every(isBoundedGroupLabel))
+  ) {
+    return false
+  }
+  const ids = new Set(value.nodes.map((node) => node.id))
+  if (
+    !value.edges.every(
+      (edge) =>
+        (edge.source ? ids.has(edge.source) : isVec3(edge.sourcePoint)) &&
+        (edge.target ? ids.has(edge.target) : isVec3(edge.targetPoint)),
+    )
+  ) {
+    return false
+  }
+  if (value.groupLabels?.some((label) => label.nodeIds.some((id) => !ids.has(id)))) return false
+  return true
+}
+
+export function isDetailViews(value: unknown, parentIds: Set<string>): value is Record<string, DetailCanvas> {
+  if (!isRecord(value)) return false
+  const keys = Object.keys(value)
+  if (keys.length > MAX_DETAIL_VIEWS) return false
+  return keys.every(
+    (id) =>
+      isBoundedString(id, MAX_PIPELINE_ID_LENGTH, false) &&
+      parentIds.has(id) &&
+      isDetailCanvas(value[id]),
   )
 }
 
@@ -355,6 +400,7 @@ export function isPipelineSnapshot(value: unknown): value is PipelineSnapshot {
     return false
   }
   if (value.groupLabels?.some((label) => label.nodeIds.some((id) => !ids.has(id)))) return false
+  if (value.detailViews !== undefined && !isDetailViews(value.detailViews, ids)) return false
   return true
 }
 
@@ -373,7 +419,27 @@ function importedNode(node: NodeConfig, nodeSize: number): NodeConfig {
     ...(node.kind !== undefined ? { kind: node.kind } : {}),
     ...(node.failoverFor !== undefined ? { failoverFor: node.failoverFor } : {}),
     ...(node.failoverForIds !== undefined ? { failoverForIds: [...node.failoverForIds] } : {}),
+    ...(node.hasDetailView !== undefined ? { hasDetailView: node.hasDetailView } : {}),
   }
+}
+
+function importedDetailCanvas(canvas: DetailCanvas, nodeSize: number, labelColor: string, labelFontSize: number): DetailCanvas {
+  const previousCount = getRegionCount()
+  setRegionLayout(1)
+  const nodes = stripInnerDetailFlags(
+    normalizeNodes(canvas.nodes.map((node) => importedNode({ ...node, hasDetailView: undefined }, nodeSize))),
+  )
+  const imported: DetailCanvas = {
+    nodes,
+    edges: normalizeEdges(canvas.edges.map(importedEdge)),
+    groupLabels: pruneGroupLabels(canvas.groupLabels ?? [], nodes, {
+      color: labelColor,
+      fontSize: labelFontSize,
+    }),
+    cameraView: canvas.cameraView ? clampCameraView(canvas.cameraView) : canvas.cameraView ?? null,
+  }
+  setRegionLayout(previousCount)
+  return imported
 }
 
 function importedEdge(edge: EdgeConfig): EdgeConfig {
@@ -441,6 +507,22 @@ export function parsePipelineJson(raw: string): PipelineSnapshot {
         color: parsed.labelColor ?? DEFAULT_LABEL_COLOR,
         fontSize: labelFontSize ?? DEFAULT_LABEL_FONT_SIZE,
       }),
+      detailViews: parsed.detailViews
+        ? pruneDetailViews(
+            Object.fromEntries(
+              Object.entries(parsed.detailViews).map(([id, canvas]) => [
+                id,
+                importedDetailCanvas(
+                  canvas,
+                  nodeSize,
+                  parsed.labelColor ?? DEFAULT_LABEL_COLOR,
+                  labelFontSize ?? DEFAULT_LABEL_FONT_SIZE,
+                ),
+              ]),
+            ),
+            nodes,
+          )
+        : undefined,
       backgroundColor: parsed.backgroundColor,
       floorColor: parsed.floorColor,
       labelColor: parsed.labelColor,

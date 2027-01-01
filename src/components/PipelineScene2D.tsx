@@ -19,6 +19,7 @@ import {
   regionCenter,
   regionDividerOffsets,
   regionIds,
+  setRegionLayout,
   worldLimit,
   snapNodeToGrid,
 } from '../lib/constants'
@@ -58,6 +59,8 @@ import {
 } from '../lib/sceneRecord'
 import { contrastingLineColor, derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
+import { canOpenDetailView } from '../lib/detailViews'
+import { detailViewMarkHits, drawDetailViewMark } from '../lib/detailViewMark'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   DEFAULT_RESPONSE_COLOR,
@@ -326,6 +329,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     let panning = false
     let panLastX = 0
     let panLastY = 0
+    let embedPointer: { x: number; y: number; moved: boolean } | null = null
     let lastTs = performance.now()
     let lastPointerX = 0
     let lastPointerY = 0
@@ -495,6 +499,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       )
 
     const draw = (elapsed: number) => {
+      setRegionLayout(usePipelineStore.getState().regionCount)
       const background = hexOr(backgroundRef.current, DEFAULT_BACKGROUND_COLOR)
       const floor = hexOr(floorRef.current, derivedFloorHex(background) || DEFAULT_FLOOR_COLOR)
       ctx.fillStyle = background
@@ -666,6 +671,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.lineWidth = selectedIds.includes(node.id) || lowContrast ? 2 : 1
         drawNodeSilhouette(ctx, node.shape, point.x, point.y, radius)
         drawNodeIcon(ctx, node.icon, point.x, point.y, radius * 1.15, nodeLabelColor)
+        if (node.hasDetailView) {
+          drawDetailViewMark(ctx, point.x, point.y, radius)
+        }
         if (failed) {
           ctx.globalAlpha = 0.9
           ctx.strokeStyle = FAILED_NODE_COLOR
@@ -827,6 +835,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         const point = worldToScreen(position[0], position[2])
         const radius = NODE_RADIUS * view.scale * nodeSizeRef.current
         if ((x - point.x) ** 2 + (y - point.y) ** 2 <= (radius + 8) ** 2) return node.id
+        if (node.hasDetailView && detailViewMarkHits(x, y, point.x, point.y, radius)) return node.id
         ctx.font = `${labelSize}px "JetBrains Mono", ui-monospace, monospace`
         const labelWidth = ctx.measureText(node.label).width
         ctx.font = `${subtitleSize}px "JetBrains Mono", ui-monospace, monospace`
@@ -969,6 +978,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         panning = true
         panLastX = event.clientX
         panLastY = event.clientY
+        embedPointer = { x: event.clientX, y: event.clientY, moved: false }
         canvas.style.cursor = 'grabbing'
         return
       }
@@ -1183,12 +1193,20 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         return
       }
       if (panning) {
+        if (embedPointer && Math.hypot(event.clientX - embedPointer.x, event.clientY - embedPointer.y) > 3) {
+          embedPointer.moved = true
+        }
         view.panX -= (event.clientX - panLastX) / view.scale
         view.panZ -= (event.clientY - panLastY) / view.scale
         panLastX = event.clientX
         panLastY = event.clientY
         rememberViewOrigin()
         return
+      }
+      if (usePipelineStore.getState().embedMode) {
+        const picked = pickNode(event.clientX, event.clientY)
+        const node = nodesRef.current.find((entry) => entry.id === picked)
+        canvas.style.cursor = canOpenDetailView(node, usePipelineStore.getState().detailNodeId) ? 'pointer' : 'grab'
       }
       if (marquee) {
         marquee.currentX = event.clientX
@@ -1263,8 +1281,17 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         marquee = null
         hideMarquee()
       }
+      const embedClick = embedPointer
+      embedPointer = null
       panning = false
       canvas.style.cursor = 'grab'
+      if (usePipelineStore.getState().embedMode && embedClick && !embedClick.moved) {
+        const picked = pickNode(embedClick.x, embedClick.y)
+        const node = nodesRef.current.find((entry) => entry.id === picked)
+        if (picked && canOpenDetailView(node, usePipelineStore.getState().detailNodeId)) {
+          usePipelineStore.getState().enterDetailView(picked)
+        }
+      }
     }
 
     const onWheel = (event: WheelEvent) => {
@@ -1341,6 +1368,12 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     canvas.addEventListener('pointercancel', onPointerUp)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     canvas.addEventListener('contextmenu', onContextMenu)
+    const onDoubleClick = (event: MouseEvent) => {
+      const picked = pickNode(event.clientX, event.clientY)
+      if (!picked) return
+      usePipelineStore.getState().enterDetailView(picked)
+    }
+    canvas.addEventListener('dblclick', onDoubleClick)
     frameId = window.requestAnimationFrame(animate)
 
     const unsubscribe = usePipelineStore.subscribe((state, previous) => {
@@ -1381,6 +1414,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       canvas.removeEventListener('pointercancel', onPointerUp)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('contextmenu', onContextMenu)
+      canvas.removeEventListener('dblclick', onDoubleClick)
     }
   }, [])
 

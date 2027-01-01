@@ -26,8 +26,17 @@ export function AnimationControl() {
   const setAnimationDuration = usePipelineStore((state) => state.setAnimationDuration)
   const playRegionAnimation = usePipelineStore((state) => state.playRegionAnimation)
   const stopRegionAnimation = usePipelineStore((state) => state.stopRegionAnimation)
+  const detailNodeId = usePipelineStore((state) => state.detailNodeId)
   const duration = animationStops.length >= 2 ? animationDuration : 0
   const pathRegions = new Set(animationStops)
+
+  if (detailNodeId) {
+    return (
+      <p className="font-mono text-[10px] text-[var(--theme-muted)]">
+        Region animation stays on the parent map. Leave the detailed view to edit or play the path.
+      </p>
+    )
+  }
 
   return (
     <div className="space-y-2">

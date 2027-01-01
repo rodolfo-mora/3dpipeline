@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { ControlBar } from './components/ControlBar'
+import { DetailBreadcrumb } from './components/DetailBreadcrumb'
 import { EditorPanel } from './components/EditorPanel'
 import { FlyoverBar } from './components/FlyoverBar'
 import { LoginScreen } from './components/LoginScreen'
@@ -270,6 +271,7 @@ export default function App() {
                   {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
                 </div>
                 <FlyoverBar />
+                <DetailBreadcrumb />
                 <div className="absolute inset-x-0 bottom-16 z-10">
                   <SignalLegend />
                 </div>
@@ -322,6 +324,7 @@ export default function App() {
           >
             <div className="absolute inset-0">
               {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
+              <DetailBreadcrumb />
               <div className={`pointer-events-none absolute left-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block ${toolbarVisible ? 'top-3' : 'top-10'}`}>
                 {viewMode === '2d'
                   ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · WASD to move · Scroll to zoom'
@@ -352,6 +355,7 @@ export default function App() {
                     <div className="truncate font-mono text-[10px] text-[var(--theme-muted)]">{selectedNode.subtitle}</div>
                     <div className="mt-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-[var(--theme-muted)]">
                       {selectedNode.shape} · {connectionCount} links
+                      {selectedNode.hasDetailView ? ' · detailed view' : ''}
                     </div>
                   </div>
                 </div>

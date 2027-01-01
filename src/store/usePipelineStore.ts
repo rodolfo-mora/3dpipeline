@@ -37,6 +37,7 @@ import {
   DEFAULT_REGION,
   DEFAULT_REGION_COUNT,
   DEFAULT_SPIN_SPEED,
+  MAX_DETAIL_VIEWS,
   STORAGE_KEY,
   clampCameraView,
   clampEditorWidth,
@@ -78,7 +79,19 @@ import { derivedFloorHex } from '../lib/threeScene'
 import { detachNodeFromEdges, FREE_EDGE_END } from '../lib/edgeGeometry'
 import { normalizeEdges } from '../lib/links'
 import {
+  canOpenDetailView,
+  captureDetailCanvas,
+  cloneDetailViews,
+  dropDetailView,
+  emptyDetailCanvas,
+  pruneDetailViews,
+  remapDetailViews,
+  stripInnerDetailFlags,
+  writeDetailCanvas,
+} from '../lib/detailViews'
+import {
   isCameraView,
+  isDetailViews,
   isExportQuality,
   isHexColor,
   isPipelineSnapshot,
@@ -88,6 +101,7 @@ import {
 } from '../lib/validation'
 import type {
   CameraView,
+  DetailCanvas,
   EdgeConfig,
   GroupLabel,
   IncidentStep,
@@ -107,6 +121,20 @@ interface PipelineState {
   nodes: NodeConfig[]
   edges: EdgeConfig[]
   groupLabels: GroupLabel[]
+  detailNodeId: string | null
+  detailViews: Record<string, DetailCanvas>
+  parentNodes: NodeConfig[]
+  parentEdges: EdgeConfig[]
+  parentGroupLabels: GroupLabel[]
+  parentRegionCount: number
+  parentActiveRegion: number
+  parentCameraView: CameraView | null
+  parentAlertSourceId: string | null
+  parentAlertTargetId: string | null
+  parentInterruptedEdgeIds: string[]
+  parentInterruptEdgeId: string | null
+  parentFailedNodeIds: string[]
+  parentFailNodeId: string | null
   backgroundColor: string
   floorColor: string
   labelColor: string
@@ -222,6 +250,9 @@ interface PipelineState {
   stopRegionAnimation: () => void
   finishRegionAnimation: () => void
   setAnimationRegion: (region: number) => void
+  setNodeDetailView: (id: string, enabled: boolean) => void
+  enterDetailView: (id: string) => void
+  leaveDetailView: () => void
   setSelectedSignal: (signal: string | null) => void
   setInterruptEdgeId: (id: string | null) => void
   toggleInterruptFlow: () => void
@@ -399,6 +430,118 @@ function snapshotOf(nodes: NodeConfig[], edges: EdgeConfig[], groupLabels: Group
   }
 }
 
+function closedDetailState() {
+  return {
+    detailNodeId: null as string | null,
+    parentNodes: [] as NodeConfig[],
+    parentEdges: [] as EdgeConfig[],
+    parentGroupLabels: [] as GroupLabel[],
+    parentRegionCount: DEFAULT_REGION_COUNT,
+    parentActiveRegion: DEFAULT_REGION,
+    parentCameraView: null as CameraView | null,
+    parentAlertSourceId: null as string | null,
+    parentAlertTargetId: null as string | null,
+    parentInterruptedEdgeIds: [] as string[],
+    parentInterruptEdgeId: null as string | null,
+    parentFailedNodeIds: [] as string[],
+    parentFailNodeId: null as string | null,
+  }
+}
+
+function parentFlowState(state: {
+  detailNodeId: string | null
+  alertSourceId: string | null
+  alertTargetId: string | null
+  interruptedEdgeIds: string[]
+  interruptEdgeId: string | null
+  failedNodeIds: string[]
+  failNodeId: string | null
+  parentAlertSourceId: string | null
+  parentAlertTargetId: string | null
+  parentInterruptedEdgeIds: string[]
+  parentInterruptEdgeId: string | null
+  parentFailedNodeIds: string[]
+  parentFailNodeId: string | null
+}) {
+  if (!state.detailNodeId) {
+    return {
+      alertSourceId: state.alertSourceId,
+      alertTargetId: state.alertTargetId,
+      interruptedEdgeIds: state.interruptedEdgeIds,
+      interruptEdgeId: state.interruptEdgeId,
+      failedNodeIds: state.failedNodeIds,
+      failNodeId: state.failNodeId,
+    }
+  }
+  return {
+    alertSourceId: state.parentAlertSourceId,
+    alertTargetId: state.parentAlertTargetId,
+    interruptedEdgeIds: state.parentInterruptedEdgeIds,
+    interruptEdgeId: state.parentInterruptEdgeId,
+    failedNodeIds: state.parentFailedNodeIds,
+    failNodeId: state.parentFailNodeId,
+  }
+}
+
+function assembledTopology(state: {
+  nodes: NodeConfig[]
+  edges: EdgeConfig[]
+  groupLabels: GroupLabel[]
+  regionCount: number
+  activeRegion: number
+  cameraView: CameraView | null
+  detailNodeId: string | null
+  detailViews: Record<string, DetailCanvas>
+  parentNodes: NodeConfig[]
+  parentEdges: EdgeConfig[]
+  parentGroupLabels: GroupLabel[]
+  parentRegionCount: number
+  parentActiveRegion: number
+  parentCameraView: CameraView | null
+}) {
+  if (!state.detailNodeId) {
+    return {
+      nodes: state.nodes,
+      edges: state.edges,
+      groupLabels: state.groupLabels,
+      regionCount: state.regionCount,
+      activeRegion: state.activeRegion,
+      cameraView: state.cameraView,
+      detailViews: pruneDetailViews(state.detailViews, state.nodes),
+      detailNodeId: null as string | null,
+    }
+  }
+  const detailViews = writeDetailCanvas(
+    state.detailViews,
+    state.detailNodeId,
+    captureDetailCanvas(state.nodes, state.edges, state.groupLabels, state.cameraView),
+  )
+  return {
+    nodes: state.parentNodes,
+    edges: state.parentEdges,
+    groupLabels: state.parentGroupLabels,
+    regionCount: state.parentRegionCount,
+    activeRegion: state.parentActiveRegion,
+    cameraView: state.parentCameraView,
+    detailViews: pruneDetailViews(detailViews, state.parentNodes),
+    detailNodeId: state.detailNodeId,
+  }
+}
+
+function withParentRegionLayout<T>(
+  detailNodeId: string | null,
+  parentRegionCount: number,
+  read: () => T,
+): T {
+  const liveLayout = detailNodeId ? 1 : parentRegionCount
+  setRegionLayout(parentRegionCount)
+  try {
+    return read()
+  } finally {
+    setRegionLayout(liveLayout)
+  }
+}
+
 function sceneFromSnapshot(
   snapshot: PipelineSnapshot,
   current: {
@@ -542,6 +685,8 @@ function sceneFromSnapshot(
       snapshot.failureIntervalMin === undefined ? current.failureIntervalMin : snapshot.failureIntervalMin,
       snapshot.failureIntervalMax === undefined ? current.failureIntervalMax : snapshot.failureIntervalMax,
     ),
+    detailViews: pruneDetailViews(snapshot.detailViews, snapshot.nodes),
+    ...closedDetailState(),
   }
 }
 
@@ -642,6 +787,20 @@ export const usePipelineStore = create<PipelineState>()(
         nodes: initial.nodes,
         edges: initial.edges,
         groupLabels: [],
+        detailNodeId: null,
+        detailViews: {},
+        parentNodes: [],
+        parentEdges: [],
+        parentGroupLabels: [],
+        parentRegionCount: DEFAULT_REGION_COUNT,
+        parentActiveRegion: DEFAULT_REGION,
+        parentCameraView: null,
+        parentAlertSourceId: null,
+        parentAlertTargetId: null,
+        parentInterruptedEdgeIds: [],
+        parentInterruptEdgeId: null,
+        parentFailedNodeIds: [],
+        parentFailNodeId: null,
         backgroundColor: DEFAULT_BACKGROUND_COLOR,
         floorColor: DEFAULT_FLOOR_COLOR,
         labelColor: DEFAULT_LABEL_COLOR,
@@ -808,6 +967,7 @@ export const usePipelineStore = create<PipelineState>()(
         setRegionCount: (count) => {
           const next = clampRegionCount(count)
           const state = get()
+          if (state.detailNodeId) return
           if (next === state.regionCount && getRegionCount() === next) return
           const origin = state.liveViewOrigin
           const stopCenters = state.animationStops.map((stop) => regionCenter(stop))
@@ -926,6 +1086,7 @@ export const usePipelineStore = create<PipelineState>()(
         setAnimationSpin: (spin) => set({ animationSpin: spin }),
         setAnimationDuration: (duration) => set({ animationDuration: clampAnimationDuration(duration) }),
         playRegionAnimation: (options) => {
+          if (get().detailNodeId) return
           const stops = clampAnimationStops(get().animationStops)
           if (stops.length < 2) {
             set({ toast: 'Add at least two regions to play an animation.' })
@@ -976,6 +1137,129 @@ export const usePipelineStore = create<PipelineState>()(
             liveViewOrigin: { x: center.x, z: center.z },
           })
         },
+        setNodeDetailView: (id, enabled) => {
+          const state = get()
+          if (state.detailNodeId || state.embedMode) return
+          const node = state.nodes.find((entry) => entry.id === id)
+          if (!node) return
+          if (enabled && !state.detailViews[id] && Object.keys(state.detailViews).length >= MAX_DETAIL_VIEWS) {
+            set({ toast: `A pipeline can include at most ${MAX_DETAIL_VIEWS} detailed views.` })
+            return
+          }
+          pushHistory()
+          const detailViews = enabled && !state.detailViews[id]
+            ? { ...cloneDetailViews(state.detailViews), [id]: emptyDetailCanvas() }
+            : cloneDetailViews(state.detailViews)
+          set({
+            nodes: normalizeNodes(
+              state.nodes.map((entry) => (entry.id === id ? { ...entry, hasDetailView: enabled } : entry)),
+            ),
+            detailViews,
+            presetId: 'custom',
+          })
+        },
+
+        enterDetailView: (id) => {
+          const state = get()
+          const node = state.nodes.find((entry) => entry.id === id)
+          if (!canOpenDetailView(node, state.detailNodeId) || !node) return
+          get().stopRegionAnimation()
+          const canvas = state.detailViews[id] ?? emptyDetailCanvas()
+          setRegionLayout(1)
+          const cameraView = canvas.cameraView
+            ? clampCameraView(canvas.cameraView)
+            : cameraForRegion(state.cameraView, 1)
+          set({
+            parentNodes: structuredClone(state.nodes),
+            parentEdges: structuredClone(state.edges),
+            parentGroupLabels: structuredClone(state.groupLabels),
+            parentRegionCount: state.regionCount,
+            parentActiveRegion: state.activeRegion,
+            parentCameraView: state.cameraView,
+            parentAlertSourceId: state.alertSourceId,
+            parentAlertTargetId: state.alertTargetId,
+            parentInterruptedEdgeIds: [...state.interruptedEdgeIds],
+            parentInterruptEdgeId: state.interruptEdgeId,
+            parentFailedNodeIds: [...state.failedNodeIds],
+            parentFailNodeId: state.failNodeId,
+            detailNodeId: id,
+            detailViews: state.detailViews[id]
+              ? cloneDetailViews(state.detailViews)
+              : { ...cloneDetailViews(state.detailViews), [id]: emptyDetailCanvas() },
+            nodes: normalizeNodes(
+              stripInnerDetailFlags(structuredClone(canvas.nodes)).map((entry) => ({
+                ...entry,
+                position: clampNodePosition(entry.position, state.nodeSize),
+              })),
+            ),
+            edges: normalizeEdges(structuredClone(canvas.edges)),
+            groupLabels: structuredClone(canvas.groupLabels ?? []),
+            regionCount: 1,
+            activeRegion: 1,
+            cameraView,
+            cameraSyncId: state.cameraSyncId + 1,
+            liveViewOrigin: liveOriginFor(cameraView, 1),
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
+            ...(() => {
+              const innerNodes = stripInnerDetailFlags(canvas.nodes)
+              const innerEdges = canvas.edges
+              const endpoints = resolveAlertEndpoints(innerNodes, null, null)
+              return {
+                alertSourceId: endpoints.sourceId,
+                alertTargetId: endpoints.targetId,
+                interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, innerEdges),
+                interruptEdgeId: resolveInterruptEdgeId(innerEdges, state.interruptEdgeId),
+                failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, innerNodes),
+                failNodeId: resolveFailNodeId(innerNodes, state.failNodeId),
+              }
+            })(),
+            history: [],
+            future: [],
+            ...nodeSelection([]),
+            selectedEdgeId: null,
+          })
+        },
+
+        leaveDetailView: () => {
+          const state = get()
+          if (!state.detailNodeId) return
+          const detailViews = writeDetailCanvas(
+            state.detailViews,
+            state.detailNodeId,
+            captureDetailCanvas(state.nodes, state.edges, state.groupLabels, state.cameraView),
+          )
+          setRegionLayout(state.parentRegionCount)
+          set({
+            nodes: normalizeNodes(structuredClone(state.parentNodes)),
+            edges: normalizeEdges(structuredClone(state.parentEdges)),
+            groupLabels: structuredClone(state.parentGroupLabels),
+            regionCount: state.parentRegionCount,
+            activeRegion: state.parentActiveRegion,
+            cameraView: state.parentCameraView,
+            cameraSyncId: state.cameraSyncId + 1,
+            liveViewOrigin: liveOriginFor(state.parentCameraView, state.parentActiveRegion),
+            detailViews,
+            alertSourceId: state.parentAlertSourceId,
+            alertTargetId: state.parentAlertTargetId,
+            interruptedEdgeIds: [...state.parentInterruptedEdgeIds],
+            interruptEdgeId: state.parentInterruptEdgeId,
+            failedNodeIds: [...state.parentFailedNodeIds],
+            failNodeId: state.parentFailNodeId,
+            ...closedDetailState(),
+            animationPlaying: false,
+            animationPlaybackLoop: false,
+            animationPlaybackStops: null,
+            animationPlaybackDuration: null,
+            history: [],
+            future: [],
+            ...nodeSelection([]),
+            selectedEdgeId: null,
+          })
+        },
+
         setAnimationRegion: (region) => {
           const activeRegion = clampRegion(region)
           if (get().activeRegion === activeRegion) return
@@ -1363,9 +1647,11 @@ export const usePipelineStore = create<PipelineState>()(
             previous !== undefined &&
             typeof nextColor === 'string' &&
             !colorsMatch(nextColor, previous.color)
+          const { hasDetailView: _ignored, ...safePatch } = patch
+          const nextPatch = get().detailNodeId ? safePatch : patch
 
           set({
-            nodes: normalizeNodes(get().nodes.map((node) => (node.id === id ? { ...node, ...patch, id } : node))),
+            nodes: normalizeNodes(get().nodes.map((node) => (node.id === id ? { ...node, ...nextPatch, id } : node))),
             edges: colorChanged
               ? get().edges.map((edge) => {
                   if (edge.source !== id && edge.target !== id) return edge
@@ -1387,12 +1673,14 @@ export const usePipelineStore = create<PipelineState>()(
           pushHistory()
           const removed = get().nodes.find((node) => node.id === id)
           const nextNodes = get().nodes.filter((node) => node.id !== id)
+          const detailViews = get().detailNodeId ? get().detailViews : dropDetailView(get().detailViews, id)
           const nextEdges = normalizeEdges(
             removed ? detachNodeFromEdges(get().edges, removed) : get().edges.filter((edge) => edge.source !== id && edge.target !== id),
           )
           set({
             nodes: normalizeNodes(nextNodes),
             edges: nextEdges,
+            detailViews,
             interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, nextEdges),
             interruptEdgeId: resolveInterruptEdgeId(nextEdges, get().interruptEdgeId),
             failedNodeIds: pruneFailedNodeIds(
@@ -1571,11 +1859,18 @@ export const usePipelineStore = create<PipelineState>()(
           }
           pushHistory()
           const pasted = pasteClipboard(clipboard, pasteOffsetForRegion(clipboard, get().activeRegion))
-          const nodes = normalizeNodes([...get().nodes, ...pasted.nodes])
+          const pastedNodes = get().detailNodeId
+            ? stripInnerDetailFlags(pasted.nodes)
+            : pasted.nodes
+          const idMap = new Map(clipboard.nodes.map((node, index) => [node.id, pastedNodes[index]?.id ?? node.id]))
+          const clonedViews = get().detailNodeId ? {} : remapDetailViews(get().detailViews, idMap)
+          const detailViews = { ...cloneDetailViews(get().detailViews), ...clonedViews }
+          const nodes = normalizeNodes([...get().nodes, ...pastedNodes])
           const edges = normalizeEdges([...get().edges, ...pasted.edges])
           set({
             nodes,
             edges,
+            detailViews: pruneDetailViews(detailViews, get().detailNodeId ? get().parentNodes : nodes),
             groupLabels: [...get().groupLabels, ...pasted.groupLabels],
             ...nodeSelection(pasted.nodes.map((node) => node.id)),
             selectedEdgeId: pasted.nodes.length === 0 ? (pasted.edges[0]?.id ?? null) : null,
@@ -1652,6 +1947,8 @@ export const usePipelineStore = create<PipelineState>()(
             nodes: normalizeNodes(cloned.nodes),
             edges: cloned.edges,
             groupLabels: [],
+            detailViews: {},
+            ...closedDetailState(),
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             floorColor: DEFAULT_FLOOR_COLOR,
             labelColor: DEFAULT_LABEL_COLOR,
@@ -1718,6 +2015,8 @@ export const usePipelineStore = create<PipelineState>()(
             nodes: normalizeNodes(cloned.nodes),
             edges: cloned.edges,
             groupLabels: [],
+            detailViews: {},
+            ...closedDetailState(),
             regionCount: DEFAULT_REGION_COUNT,
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             floorColor: DEFAULT_FLOOR_COLOR,
@@ -1775,6 +2074,8 @@ export const usePipelineStore = create<PipelineState>()(
               color: snapshot.labelColor ?? get().labelColor,
               fontSize: snapshot.labelFontSize ?? get().labelFontSize,
             }),
+            detailViews: pruneDetailViews(snapshot.detailViews, snapshot.nodes),
+            ...closedDetailState(),
             presetId: 'custom',
             savedPipelineId: null,
             savedPipelineName: null,
@@ -1800,6 +2101,8 @@ export const usePipelineStore = create<PipelineState>()(
               color: snapshot.labelColor ?? get().labelColor,
               fontSize: snapshot.labelFontSize ?? get().labelFontSize,
             }),
+            detailViews: pruneDetailViews(snapshot.detailViews, snapshot.nodes),
+            ...closedDetailState(),
             presetId: 'custom',
             savedPipelineId: id,
             savedPipelineName: name,
@@ -1824,6 +2127,8 @@ export const usePipelineStore = create<PipelineState>()(
               color: snapshot.labelColor ?? get().labelColor,
               fontSize: snapshot.labelFontSize ?? get().labelFontSize,
             }),
+            detailViews: pruneDetailViews(snapshot.detailViews, snapshot.nodes),
+            ...closedDetailState(),
             presetId: 'custom',
             savedPipelineId: null,
             savedPipelineName: name,
@@ -1840,9 +2145,10 @@ export const usePipelineStore = create<PipelineState>()(
 
         exportSnapshot: () => {
           const state = get()
-          setRegionLayout(state.regionCount)
-          return {
-            ...snapshotOf(state.nodes, state.edges, state.groupLabels),
+          const assembled = assembledTopology(state)
+          return withParentRegionLayout(state.detailNodeId, assembled.regionCount, () => ({
+            ...snapshotOf(assembled.nodes, assembled.edges, assembled.groupLabels),
+            detailViews: assembled.detailViews,
             backgroundColor: state.backgroundColor,
             floorColor: isHexColor(state.floorColor) ? state.floorColor : derivedFloorHex(state.backgroundColor),
             labelColor: state.labelColor,
@@ -1854,9 +2160,9 @@ export const usePipelineStore = create<PipelineState>()(
             themeAccent: state.themeAccent,
             spinSpeed: clampSpinSpeed(state.spinSpeed),
             nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
-            cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
-            activeRegion: clampRegion(state.activeRegion),
-            regionCount: clampRegionCount(state.regionCount),
+            cameraView: assembled.cameraView ? clampCameraView(assembled.cameraView) : null,
+            activeRegion: clampRegion(assembled.activeRegion),
+            regionCount: clampRegionCount(assembled.regionCount),
             animationStops: clampAnimationStops(state.animationStops),
             animationLoop: state.animationLoop,
             animationSpin: state.animationSpin,
@@ -1864,24 +2170,24 @@ export const usePipelineStore = create<PipelineState>()(
             trafficMode: state.trafficMode,
             viewMode: state.viewMode,
             alertActive: state.alertActive,
-            alertSourceId: state.alertSourceId,
-            alertTargetId: state.alertTargetId,
+            alertSourceId: parentFlowState(state).alertSourceId,
+            alertTargetId: parentFlowState(state).alertTargetId,
             autoRotate: state.autoRotate,
             nodeSpin: state.nodeSpin,
             snapToGrid: state.snapToGrid,
             spacingGuides: state.spacingGuides,
             lockZAxis: state.lockZAxis,
             selectedSignal: state.selectedSignal,
-            interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
-            interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
-            failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
-            failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
+            interruptedEdgeIds: pruneInterruptedEdgeIds(parentFlowState(state).interruptedEdgeIds, assembled.edges),
+            interruptEdgeId: resolveInterruptEdgeId(assembled.edges, parentFlowState(state).interruptEdgeId),
+            failedNodeIds: pruneFailedNodeIds(parentFlowState(state).failedNodeIds, assembled.nodes),
+            failNodeId: resolveFailNodeId(assembled.nodes, parentFlowState(state).failNodeId),
             randomInterrupts: state.randomInterrupts,
             randomNodeFailures: state.randomNodeFailures,
             failureIntervalMin: state.failureIntervalMin,
             failureIntervalMax: state.failureIntervalMax,
             incidentSteps: state.incidentSteps,
-          }
+          }))
         },
       }
     },
@@ -1889,11 +2195,13 @@ export const usePipelineStore = create<PipelineState>()(
       name: STORAGE_KEY,
       storage: createJSONStorage(() => (embedMode ? memoryStorage() : localStorage)),
       partialize: (state) => {
-        setRegionLayout(state.regionCount)
-        return {
-          nodes: state.nodes,
-          edges: state.edges,
-          groupLabels: state.groupLabels,
+        const assembled = assembledTopology(state)
+        return withParentRegionLayout(state.detailNodeId, assembled.regionCount, () => ({
+          nodes: assembled.nodes,
+          edges: assembled.edges,
+          groupLabels: assembled.groupLabels,
+          detailViews: assembled.detailViews,
+          detailNodeId: assembled.detailNodeId,
           presetId: state.presetId,
           savedPipelineId: state.savedPipelineId,
           savedPipelineName: state.savedPipelineName,
@@ -1908,9 +2216,9 @@ export const usePipelineStore = create<PipelineState>()(
           themeAccent: isHexColor(state.themeAccent) ? state.themeAccent : DEFAULT_THEME.accent,
           spinSpeed: clampSpinSpeed(state.spinSpeed),
           nodeSpinSpeed: clampSpinSpeed(state.nodeSpinSpeed),
-          cameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
-          activeRegion: clampRegion(state.activeRegion),
-          regionCount: clampRegionCount(state.regionCount),
+          cameraView: assembled.cameraView ? clampCameraView(assembled.cameraView) : null,
+          activeRegion: clampRegion(assembled.activeRegion),
+          regionCount: clampRegionCount(assembled.regionCount),
           animationStops: clampAnimationStops(state.animationStops),
           animationLoop: state.animationLoop,
           animationSpin: state.animationSpin,
@@ -1924,24 +2232,24 @@ export const usePipelineStore = create<PipelineState>()(
           exportQuality: state.exportQuality,
           recordDuration: state.recordDuration,
           alertActive: state.alertActive,
-          alertSourceId: state.alertSourceId,
-          alertTargetId: state.alertTargetId,
+          alertSourceId: parentFlowState(state).alertSourceId,
+          alertTargetId: parentFlowState(state).alertTargetId,
           autoRotate: state.autoRotate,
           nodeSpin: state.nodeSpin,
           snapToGrid: state.snapToGrid,
           spacingGuides: state.spacingGuides,
           lockZAxis: state.lockZAxis,
           selectedSignal: state.selectedSignal,
-          interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, state.edges),
-          interruptEdgeId: resolveInterruptEdgeId(state.edges, state.interruptEdgeId),
-          failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, state.nodes),
-          failNodeId: resolveFailNodeId(state.nodes, state.failNodeId),
+          interruptedEdgeIds: pruneInterruptedEdgeIds(parentFlowState(state).interruptedEdgeIds, assembled.edges),
+          interruptEdgeId: resolveInterruptEdgeId(assembled.edges, parentFlowState(state).interruptEdgeId),
+          failedNodeIds: pruneFailedNodeIds(parentFlowState(state).failedNodeIds, assembled.nodes),
+          failNodeId: resolveFailNodeId(assembled.nodes, parentFlowState(state).failNodeId),
           randomInterrupts: state.randomInterrupts,
           randomNodeFailures: state.randomNodeFailures,
           failureIntervalMin: state.failureIntervalMin,
           failureIntervalMax: state.failureIntervalMax,
           incidentSteps: state.incidentSteps,
-        }
+        }))
       },
       merge: (persisted, current) => {
         if (
@@ -2080,16 +2388,92 @@ export const usePipelineStore = create<PipelineState>()(
               : current.interruptEdgeId
             : current.interruptEdgeId,
         )
+        const parentNodes = normalizeNodes(
+          topology.nodes.map((node) => ({
+            ...node,
+            position: clampNodePosition(node.position, nodeSize),
+          })),
+        )
+        const parentEdges = normalizeEdges(topology.edges)
+        const parentGroupLabels = topology.groupLabels ?? []
+        const parentIds = new Set(parentNodes.map((node) => node.id))
+        const detailViews =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'detailViews' in persisted &&
+          isDetailViews((persisted as { detailViews?: unknown }).detailViews, parentIds)
+            ? pruneDetailViews((persisted as { detailViews: Record<string, DetailCanvas> }).detailViews, parentNodes)
+            : {}
+        const requestedDetailId =
+          typeof persisted === 'object' &&
+          persisted !== null &&
+          'detailNodeId' in persisted &&
+          typeof (persisted as { detailNodeId?: unknown }).detailNodeId === 'string'
+            ? (persisted as { detailNodeId: string }).detailNodeId
+            : null
+        const detailHost = requestedDetailId
+          ? parentNodes.find((node) => node.id === requestedDetailId && node.hasDetailView)
+          : undefined
+        const detailCanvas = detailHost ? (detailViews[detailHost.id] ?? emptyDetailCanvas()) : null
+        const liveNodes = detailHost && detailCanvas ? stripInnerDetailFlags(detailCanvas.nodes) : parentNodes
+        const liveEdges = detailHost && detailCanvas ? detailCanvas.edges : parentEdges
+        if (detailHost && detailCanvas) setRegionLayout(1)
+        const detailCamera =
+          detailHost && detailCanvas
+            ? detailCanvas.cameraView
+              ? clampCameraView(detailCanvas.cameraView)
+              : cameraForRegion(cameraView, 1)
+            : cameraView
         return {
           ...current,
-          nodes: normalizeNodes(
-            topology.nodes.map((node) => ({
-              ...node,
-              position: clampNodePosition(node.position, nodeSize),
-            })),
-          ),
-          edges: normalizeEdges(topology.edges),
-          groupLabels: topology.groupLabels ?? [],
+          nodes: detailHost && detailCanvas
+            ? normalizeNodes(
+                stripInnerDetailFlags(detailCanvas.nodes).map((node) => ({
+                  ...node,
+                  position: clampNodePosition(node.position, nodeSize),
+                })),
+              )
+            : parentNodes,
+          edges: detailHost && detailCanvas ? normalizeEdges(detailCanvas.edges) : parentEdges,
+          groupLabels: detailHost && detailCanvas ? structuredClone(detailCanvas.groupLabels ?? []) : parentGroupLabels,
+          detailViews: detailHost
+            ? { ...detailViews, [detailHost.id]: detailCanvas ?? emptyDetailCanvas() }
+            : detailViews,
+          detailNodeId: detailHost ? detailHost.id : null,
+          parentNodes: detailHost ? structuredClone(parentNodes) : [],
+          parentEdges: detailHost ? structuredClone(parentEdges) : [],
+          parentGroupLabels: detailHost ? structuredClone(parentGroupLabels) : [],
+          parentRegionCount: detailHost ? regionCount : DEFAULT_REGION_COUNT,
+          parentActiveRegion: detailHost ? activeRegion : DEFAULT_REGION,
+          parentCameraView: detailHost ? cameraView : null,
+          parentAlertSourceId: detailHost ? alertEndpoints.sourceId : null,
+          parentAlertTargetId: detailHost ? alertEndpoints.targetId : null,
+          parentInterruptedEdgeIds: detailHost ? [...interruptedEdgeIds] : [],
+          parentInterruptEdgeId: detailHost ? interruptEdgeId : null,
+          parentFailedNodeIds: detailHost
+            ? pruneFailedNodeIds(
+                typeof persisted === 'object' &&
+                  persisted !== null &&
+                  'failedNodeIds' in persisted &&
+                  Array.isArray((persisted as { failedNodeIds?: unknown }).failedNodeIds)
+                  ? ((persisted as { failedNodeIds: unknown[] }).failedNodeIds.filter(
+                      (id): id is string => typeof id === 'string',
+                    ))
+                  : current.failedNodeIds,
+                parentNodes,
+              )
+            : [],
+          parentFailNodeId: detailHost
+            ? resolveFailNodeId(
+                parentNodes,
+                typeof persisted === 'object' && persisted !== null && 'failNodeId' in persisted
+                  ? typeof (persisted as { failNodeId?: unknown }).failNodeId === 'string' ||
+                    (persisted as { failNodeId?: unknown }).failNodeId === null
+                    ? ((persisted as { failNodeId: string | null }).failNodeId)
+                    : current.failNodeId
+                  : current.failNodeId,
+              )
+            : null,
           presetId,
           savedPipelineId: savedPipelineId === undefined ? current.savedPipelineId : savedPipelineId,
           savedPipelineName: savedPipelineName === undefined ? current.savedPipelineName : savedPipelineName,
@@ -2104,9 +2488,9 @@ export const usePipelineStore = create<PipelineState>()(
           themeAccent,
           spinSpeed,
           nodeSpinSpeed,
-          cameraView,
-          activeRegion,
-          regionCount,
+          cameraView: detailCamera,
+          activeRegion: detailHost ? 1 : activeRegion,
+          regionCount: detailHost ? 1 : regionCount,
           animationStops,
           animationLoop,
           animationSpin,
@@ -2115,7 +2499,7 @@ export const usePipelineStore = create<PipelineState>()(
           animationPlaybackLoop: false,
           animationPlaybackStops: null,
           animationPlaybackDuration: null,
-          liveViewOrigin: liveOriginFor(cameraView, activeRegion),
+          liveViewOrigin: liveOriginFor(detailCamera, detailHost ? 1 : activeRegion),
           editMode,
           editorWidth,
           toolbarVisible,
@@ -2124,8 +2508,14 @@ export const usePipelineStore = create<PipelineState>()(
           exportQuality,
           recordDuration,
           alertActive,
-          alertSourceId: alertEndpoints.sourceId,
-          alertTargetId: alertEndpoints.targetId,
+          ...(() => {
+            const endpoints = resolveAlertEndpoints(
+              liveNodes,
+              detailHost ? null : alertEndpoints.sourceId,
+              detailHost ? null : alertEndpoints.targetId,
+            )
+            return { alertSourceId: endpoints.sourceId, alertTargetId: endpoints.targetId }
+          })(),
           autoRotate,
           nodeSpin,
           snapToGrid,
@@ -2133,8 +2523,8 @@ export const usePipelineStore = create<PipelineState>()(
           lockZAxis,
           selectedSignal:
             selectedSignal === undefined ? current.selectedSignal : signalStillPresent ? selectedSignal : null,
-          interruptedEdgeIds,
-          interruptEdgeId,
+          interruptedEdgeIds: pruneInterruptedEdgeIds(interruptedEdgeIds, liveEdges),
+          interruptEdgeId: resolveInterruptEdgeId(liveEdges, interruptEdgeId),
           failedNodeIds: pruneFailedNodeIds(
             typeof persisted === 'object' &&
               persisted !== null &&
@@ -2144,10 +2534,10 @@ export const usePipelineStore = create<PipelineState>()(
                   (id): id is string => typeof id === 'string',
                 ))
               : current.failedNodeIds,
-            topology.nodes,
+            liveNodes,
           ),
           failNodeId: resolveFailNodeId(
-            topology.nodes,
+            liveNodes,
             typeof persisted === 'object' && persisted !== null && 'failNodeId' in persisted
               ? typeof (persisted as { failNodeId?: unknown }).failNodeId === 'string' ||
                 (persisted as { failNodeId?: unknown }).failNodeId === null
