@@ -38,6 +38,7 @@ import {
   settleEdgeEnd,
   type EdgeHandle,
 } from '../lib/edgeGeometry'
+import { resolveVectorDrawEnd, type VectorDrawEnd } from '../lib/vectorDraw'
 import { edgeCarriesPackets, edgeFlowOpacity, edgeUsesBrokenDash } from '../lib/failover'
 import {
   FAILED_NODE_COLOR,
@@ -60,7 +61,7 @@ import {
 import { contrastingLineColor, derivedFloorHex } from '../lib/threeScene'
 import { isHexColor } from '../lib/validation'
 import { canOpenDetailView } from '../lib/detailViews'
-import { detailViewMarkHits, drawDetailViewMark } from '../lib/detailViewMark'
+import { attachDetailViewMarkHint, detailViewMarkHits, drawDetailViewMark } from '../lib/detailViewMark'
 import { usePipelineStore } from '../store/usePipelineStore'
 import {
   DEFAULT_RESPONSE_COLOR,
@@ -326,6 +327,9 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     let labelDrag: LabelDrag | null = null
     let edgeDrag: EdgeDrag | null = null
     let marquee: Marquee | null = null
+    let vectorDraft: { start: VectorDrawEnd; current: VectorDrawEnd; startX: number; startY: number; dragging: boolean } | null =
+      null
+    let skipDrawPointerUp = false
     let panning = false
     let panLastX = 0
     let panLastY = 0
@@ -601,6 +605,19 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         ctx.stroke()
         ctx.setLineDash([])
       }
+      if (vectorDraft) {
+        const start = worldToScreen(vectorDraft.start.point[0], vectorDraft.start.point[2])
+        const end = worldToScreen(vectorDraft.current.point[0], vectorDraft.current.point[2])
+        ctx.globalAlpha = 0.9
+        ctx.strokeStyle = '#69BFE0'
+        ctx.lineWidth = 2
+        ctx.setLineDash([6, 4])
+        ctx.beginPath()
+        ctx.moveTo(start.x, start.y)
+        ctx.lineTo(end.x, end.y)
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
       ctx.globalAlpha = 1
 
       for (const packet of packets) {
@@ -823,6 +840,35 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       draw(ts / 1000)
     }
 
+    const markHint = attachDetailViewMarkHint(container)
+
+    const pickDetailViewMark = (clientX: number, clientY: number): string | null => {
+      if (usePipelineStore.getState().detailNodeId) return null
+      const rect = canvas.getBoundingClientRect()
+      const x = clientX - rect.left
+      const y = clientY - rect.top
+      for (const node of [...nodesRef.current].reverse()) {
+        if (!node.hasDetailView) continue
+        const position = nodePosition(node)
+        const point = worldToScreen(position[0], position[2])
+        const radius = NODE_RADIUS * view.scale * nodeSizeRef.current
+        if (detailViewMarkHits(x, y, point.x, point.y, radius)) return node.id
+      }
+      return null
+    }
+
+    const vectorDrawEndAt = (clientX: number, clientY: number): VectorDrawEnd => {
+      const world = screenToWorld(clientX, clientY)
+      return resolveVectorDrawEnd([world.x, 0.2, world.z], nodesRef.current, pickNode(clientX, clientY), 'floor')
+    }
+
+    const finishVectorDraft = () => {
+      if (!vectorDraft) return
+      const draft = vectorDraft
+      vectorDraft = null
+      usePipelineStore.getState().addDrawnEdge(draft.start, draft.current)
+    }
+
     const pickNode = (clientX: number, clientY: number): string | null => {
       const rect = canvas.getBoundingClientRect()
       const x = clientX - rect.left
@@ -967,6 +1013,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     const onPointerDown = (event: PointerEvent) => {
       lastPointerX = event.clientX
       lastPointerY = event.clientY
+      markHint.hide()
       if (event.button === 1) return
       try {
         canvas.setPointerCapture(event.pointerId)
@@ -980,6 +1027,24 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         panLastY = event.clientY
         embedPointer = { x: event.clientX, y: event.clientY, moved: false }
         canvas.style.cursor = 'grabbing'
+        return
+      }
+      if (usePipelineStore.getState().vectorDrawMode && event.button === 0 && !event.altKey) {
+        const end = vectorDrawEndAt(event.clientX, event.clientY)
+        if (vectorDraft && !vectorDraft.dragging) {
+          vectorDraft.current = end
+          finishVectorDraft()
+          skipDrawPointerUp = true
+          return
+        }
+        vectorDraft = {
+          start: end,
+          current: end,
+          startX: event.clientX,
+          startY: event.clientY,
+          dragging: true,
+        }
+        canvas.style.cursor = 'crosshair'
         return
       }
       const additive = event.shiftKey || event.metaKey || event.ctrlKey
@@ -996,8 +1061,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
           moved: false,
           historyRecorded: false,
         }
-        usePipelineStore.getState().selectEdge(null)
-        usePipelineStore.getState().setEditMode(true)
+        usePipelineStore.getState().selectLabel(label.id)
         canvas.style.cursor = 'grabbing'
         return
       }
@@ -1101,7 +1165,20 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     const onPointerMove = (event: PointerEvent) => {
       lastPointerX = event.clientX
       lastPointerY = event.clientY
+      if (vectorDraft) {
+        markHint.hide()
+        vectorDraft.current = vectorDrawEndAt(event.clientX, event.clientY)
+        if (
+          vectorDraft.dragging &&
+          Math.hypot(event.clientX - vectorDraft.startX, event.clientY - vectorDraft.startY) > 4
+        ) {
+          vectorDraft.dragging = true
+        }
+        canvas.style.cursor = 'crosshair'
+        return
+      }
       if (edgeDrag) {
+        markHint.hide()
         const grab = screenToWorld(event.clientX, event.clientY)
         const geometry = edgeGeometryOf(edgeDrag.origin)
         if (!geometry) return
@@ -1130,6 +1207,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         return
       }
       if (labelDrag) {
+        markHint.hide()
         const grab = screenToWorld(event.clientX, event.clientY)
         const next = clampLabelPosition([
           labelDrag.origin[0] + (grab.x - labelDrag.grabX),
@@ -1148,6 +1226,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         return
       }
       if (nodeDrag) {
+        markHint.hide()
         const grab = screenToWorld(event.clientX, event.clientY)
         const dx = grab.x - nodeDrag.grabX
         const dz = grab.z - nodeDrag.grabZ
@@ -1193,6 +1272,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         return
       }
       if (panning) {
+        markHint.hide()
         if (embedPointer && Math.hypot(event.clientX - embedPointer.x, event.clientY - embedPointer.y) > 3) {
           embedPointer.moved = true
         }
@@ -1203,12 +1283,19 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         rememberViewOrigin()
         return
       }
-      if (usePipelineStore.getState().embedMode) {
+      const hoveringMark = Boolean(pickDetailViewMark(event.clientX, event.clientY))
+      markHint.follow(hoveringMark, event.clientX, event.clientY)
+      if (usePipelineStore.getState().vectorDrawMode) {
+        canvas.style.cursor = 'crosshair'
+      } else if (hoveringMark) {
+        canvas.style.cursor = 'pointer'
+      } else if (usePipelineStore.getState().embedMode) {
         const picked = pickNode(event.clientX, event.clientY)
         const node = nodesRef.current.find((entry) => entry.id === picked)
         canvas.style.cursor = canOpenDetailView(node, usePipelineStore.getState().detailNodeId) ? 'pointer' : 'grab'
       }
       if (marquee) {
+        markHint.hide()
         marquee.currentX = event.clientX
         marquee.currentY = event.clientY
         if (Math.hypot(marquee.currentX - marquee.startX, marquee.currentY - marquee.startY) > 4) {
@@ -1218,7 +1305,20 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       }
     }
 
-    const onPointerUp = () => {
+    const onPointerUp = (event: PointerEvent) => {
+      if (skipDrawPointerUp) {
+        skipDrawPointerUp = false
+        canvas.style.cursor = 'crosshair'
+        return
+      }
+      if (vectorDraft) {
+        vectorDraft.current = vectorDrawEndAt(event.clientX, event.clientY)
+        const dragged = Math.hypot(event.clientX - vectorDraft.startX, event.clientY - vectorDraft.startY) > 4
+        if (dragged) finishVectorDraft()
+        else vectorDraft.dragging = false
+        canvas.style.cursor = 'crosshair'
+        return
+      }
       if (edgeDrag) {
         if (edgeDrag.moved) {
           const live = liveEdges.current[edgeDrag.id]
@@ -1361,14 +1461,17 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     observer.observe(container)
     resize()
     rebuildPackets()
-    canvas.style.cursor = 'grab'
+    canvas.style.cursor = usePipelineStore.getState().vectorDrawMode ? 'crosshair' : 'grab'
+    const onPointerLeave = () => markHint.hide()
     canvas.addEventListener('pointerdown', onPointerDown)
     canvas.addEventListener('pointermove', onPointerMove)
     canvas.addEventListener('pointerup', onPointerUp)
     canvas.addEventListener('pointercancel', onPointerUp)
+    canvas.addEventListener('pointerleave', onPointerLeave)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     canvas.addEventListener('contextmenu', onContextMenu)
     const onDoubleClick = (event: MouseEvent) => {
+      if (usePipelineStore.getState().vectorDrawMode) return
       const picked = pickNode(event.clientX, event.clientY)
       if (!picked) return
       usePipelineStore.getState().enterDetailView(picked)
@@ -1392,6 +1495,10 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       if (state.cameraSyncId !== previous.cameraSyncId) {
         frameRegion(state.activeRegion)
       }
+      if (state.vectorDrawMode !== previous.vectorDrawMode) {
+        if (!state.vectorDrawMode) vectorDraft = null
+        canvas.style.cursor = state.vectorDrawMode ? 'crosshair' : 'grab'
+      }
     })
     const stopHydration = usePipelineStore.persist.onFinishHydration(() => {
       if (!disposed && width >= 2 && height >= 2) frameActiveRegion()
@@ -1412,9 +1519,11 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       canvas.removeEventListener('pointermove', onPointerMove)
       canvas.removeEventListener('pointerup', onPointerUp)
       canvas.removeEventListener('pointercancel', onPointerUp)
+      canvas.removeEventListener('pointerleave', onPointerLeave)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('contextmenu', onContextMenu)
       canvas.removeEventListener('dblclick', onDoubleClick)
+      markHint.dispose()
     }
   }, [])
 

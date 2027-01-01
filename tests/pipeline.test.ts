@@ -17,6 +17,9 @@ import {
   worldLimit,
 } from '../src/lib/constants.ts'
 import { canvasMoveKey, floorMoveFrom2D, floorMoveFromOrbit } from '../src/lib/canvasMove.ts'
+import { DETAIL_VIEW_MARK_HINT } from '../src/lib/detailViewMark.ts'
+import { nextGroupLabelName } from '../src/lib/groupLabels.ts'
+import { resolveVectorDrawEnd, vectorDrawEndsMatch } from '../src/lib/vectorDraw.ts'
 import { applyNodeTypeQuantity } from '../src/lib/nodeQuantity.ts'
 import { parsePipelineJson } from '../src/lib/validation.ts'
 import {
@@ -280,5 +283,31 @@ test('import JSON rejects oversized files, graphs, and labels', () => {
   assert.throws(
     () => parsePipelineJson(topologyJson([node('a', 0, 0, { label: 'L'.repeat(201) })], [])),
     /valid nodes and edges/,
+  )
+})
+
+test('detailed-view badge hint tells you to double-click', () => {
+  assert.match(DETAIL_VIEW_MARK_HINT, /Double-click/)
+})
+
+test('vector draw ends snap onto a picked node', () => {
+  const nodes = [node('a', 0, 0), node('b', 4, 0)]
+  const start = resolveVectorDrawEnd([0.1, 0.2, 0], nodes, 'a', 'floor')
+  const free = resolveVectorDrawEnd([8, 0.2, 3], nodes, null, 'floor')
+  assert.equal(start.nodeId, 'a')
+  assert.equal(free.nodeId, null)
+  assert.equal(vectorDrawEndsMatch(start, resolveVectorDrawEnd([0, 0.2, 0], nodes, 'a', 'floor')), true)
+  assert.equal(vectorDrawEndsMatch(start, free), false)
+})
+
+test('next default label name stays unique', () => {
+  assert.equal(nextGroupLabelName([]), 'Label')
+  assert.equal(nextGroupLabelName([{ id: 'l1', text: 'Label', nodeIds: [] }]), 'Label 2')
+  assert.equal(
+    nextGroupLabelName([
+      { id: 'l1', text: 'Label', nodeIds: [] },
+      { id: 'l2', text: 'Label 2', nodeIds: [] },
+    ]),
+    'Label 3',
   )
 })

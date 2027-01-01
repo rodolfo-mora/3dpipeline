@@ -45,6 +45,14 @@ export function defaultGroupLabelPosition(index: number): Vec3 {
   return [((index % 5) - 2) * 1.4, 1.6, Math.floor(index / 5) * 1.2]
 }
 
+export function nextGroupLabelName(labels: GroupLabel[]): string {
+  const used = new Set(labels.map((label) => label.text))
+  if (!used.has('Label')) return 'Label'
+  let index = 2
+  while (used.has(`Label ${index}`)) index += 1
+  return `Label ${index}`
+}
+
 export function groupLabelPosition(label: GroupLabel, nodes: NodeConfig[]): Vec3 | null {
   if (isVec3(label.position)) return label.position
   const members = nodes.filter((node) => label.nodeIds.includes(node.id))

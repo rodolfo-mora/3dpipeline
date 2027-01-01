@@ -38,6 +38,7 @@ import {
   DEFAULT_REGION_COUNT,
   DEFAULT_SPIN_SPEED,
   MAX_DETAIL_VIEWS,
+  MAX_PIPELINE_EDGES,
   STORAGE_KEY,
   clampCameraView,
   clampEditorWidth,
@@ -77,6 +78,7 @@ import { isEmbedPath } from '../lib/embed'
 import { DEFAULT_THEME } from '../lib/theme'
 import { derivedFloorHex } from '../lib/threeScene'
 import { detachNodeFromEdges, FREE_EDGE_END } from '../lib/edgeGeometry'
+import { vectorDrawEndsMatch, type VectorDrawEnd } from '../lib/vectorDraw'
 import { normalizeEdges } from '../lib/links'
 import {
   canOpenDetailView,
@@ -168,7 +170,10 @@ interface PipelineState {
   selectedNodeId: string | null
   selectedNodeIds: string[]
   selectedEdgeId: string | null
+  selectedLabelId: string | null
+  selectionEpoch: number
   editMode: boolean
+  vectorDrawMode: boolean
   editorWidth: number
   toolbarVisible: boolean
   trafficMode: TrafficMode
@@ -203,6 +208,7 @@ interface PipelineState {
   selectNodes: (ids: string[]) => void
   toggleNodeSelection: (id: string) => void
   selectEdge: (id: string | null) => void
+  selectLabel: (id: string | null) => void
   setEditMode: (open: boolean) => void
   toggleEditMode: () => void
   setEditorWidth: (width: number) => void
@@ -287,6 +293,9 @@ interface PipelineState {
   removeNode: (id: string) => void
   addEdge: (source: string, target: string) => void
   addFreeEdge: () => void
+  addDrawnEdge: (start: VectorDrawEnd, end: VectorDrawEnd) => void
+  setVectorDrawMode: (on: boolean) => void
+  toggleVectorDrawMode: () => void
   updateEdge: (id: string, patch: Partial<EdgeConfig>) => void
   removeEdge: (id: string) => void
   undo: () => void
@@ -834,7 +843,10 @@ export const usePipelineStore = create<PipelineState>()(
         selectedNodeId: null,
         selectedNodeIds: [],
         selectedEdgeId: null,
+        selectedLabelId: null,
+        selectionEpoch: 0,
         editMode: false,
+        vectorDrawMode: false,
         editorWidth: DEFAULT_EDITOR_WIDTH,
         toolbarVisible: true,
         trafficMode: 'normal',
@@ -870,11 +882,13 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             ...nodeSelection(id ? [id] : []),
             selectedEdgeId: null,
+            selectedLabelId: null,
           }),
         selectNodes: (ids) =>
           set({
             ...nodeSelection(ids),
             selectedEdgeId: null,
+            selectedLabelId: null,
             editMode: ids.length > 0 ? true : get().editMode,
           }),
         toggleNodeSelection: (id) => {
@@ -883,20 +897,42 @@ export const usePipelineStore = create<PipelineState>()(
           set({
             ...nodeSelection(next),
             selectedEdgeId: null,
+            selectedLabelId: null,
           })
         },
         selectEdge: (id) =>
           set({
             selectedEdgeId: id,
+            selectedLabelId: null,
             ...nodeSelection(id ? [] : get().selectedNodeIds),
+          }),
+        selectLabel: (id) =>
+          set({
+            selectedLabelId: id,
+            selectedEdgeId: null,
+            ...nodeSelection([]),
+            selectionEpoch: get().selectionEpoch + 1,
+            editMode: id && !get().embedMode ? true : get().editMode,
           }),
         setEditMode: (open) => {
           if (get().embedMode) return
-          set({ editMode: open })
+          set({ editMode: open, vectorDrawMode: open ? get().vectorDrawMode : false })
         },
         toggleEditMode: () => {
           if (get().embedMode) return
-          set({ editMode: !get().editMode })
+          const editMode = !get().editMode
+          set({ editMode, vectorDrawMode: editMode ? get().vectorDrawMode : false })
+        },
+        setVectorDrawMode: (on) => {
+          if (get().embedMode) return
+          set({
+            vectorDrawMode: on,
+            editMode: on ? true : get().editMode,
+          })
+        },
+        toggleVectorDrawMode: () => {
+          if (get().embedMode) return
+          get().setVectorDrawMode(!get().vectorDrawMode)
         },
         setEditorWidth: (width) => set({ editorWidth: clampEditorWidth(width, window.innerWidth) }),
         setToolbarVisible: (visible) => set({ toolbarVisible: visible }),
@@ -1220,6 +1256,8 @@ export const usePipelineStore = create<PipelineState>()(
             future: [],
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
+            vectorDrawMode: false,
           })
         },
 
@@ -1257,6 +1295,8 @@ export const usePipelineStore = create<PipelineState>()(
             future: [],
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
+            vectorDrawMode: false,
           })
         },
 
@@ -1461,7 +1501,9 @@ export const usePipelineStore = create<PipelineState>()(
             groupLabels: pruneGroupLabels(get().groupLabels, nodes),
             ...nodeSelection([node.id]),
             selectedEdgeId: null,
+            selectedLabelId: null,
             editMode: true,
+            vectorDrawMode: false,
             presetId: 'custom',
           })
         },
@@ -1490,6 +1532,7 @@ export const usePipelineStore = create<PipelineState>()(
             groupLabels: syncGroupLabelsForNodes(get().groupLabels, get().nodes, result.nodes),
             ...nodeSelection(keptSelection.length > 0 ? keptSelection : fallbackId ? [fallbackId] : []),
             selectedEdgeId: null,
+            selectedLabelId: null,
             editMode: true,
             presetId: 'custom',
             toast: `Created ${result.quantity} ${result.typeName}`,
@@ -1517,7 +1560,12 @@ export const usePipelineStore = create<PipelineState>()(
           }
           set({
             groupLabels: [...get().groupLabels, label],
+            selectedLabelId: label.id,
+            selectedEdgeId: null,
+            ...nodeSelection([]),
+            selectionEpoch: get().selectionEpoch + 1,
             editMode: true,
+            vectorDrawMode: false,
             presetId: 'custom',
             toast: `Created label ${cleaned}. Drag it in the scene to place it.`,
           })
@@ -1589,6 +1637,7 @@ export const usePipelineStore = create<PipelineState>()(
           pushHistory()
           set({
             groupLabels: get().groupLabels.filter((label) => label.id !== id),
+            selectedLabelId: get().selectedLabelId === id ? null : get().selectedLabelId,
             presetId: 'custom',
           })
         },
@@ -1677,24 +1726,20 @@ export const usePipelineStore = create<PipelineState>()(
           const nextEdges = normalizeEdges(
             removed ? detachNodeFromEdges(get().edges, removed) : get().edges.filter((edge) => edge.source !== id && edge.target !== id),
           )
+          const nextGroupLabels = pruneGroupLabels(get().groupLabels, nextNodes)
           set({
             nodes: normalizeNodes(nextNodes),
             edges: nextEdges,
             detailViews,
             interruptedEdgeIds: pruneInterruptedEdgeIds(get().interruptedEdgeIds, nextEdges),
             interruptEdgeId: resolveInterruptEdgeId(nextEdges, get().interruptEdgeId),
-            failedNodeIds: pruneFailedNodeIds(
-              get().failedNodeIds,
-              get().nodes.filter((node) => node.id !== id),
-            ),
-            failNodeId: resolveFailNodeId(
-              get().nodes.filter((node) => node.id !== id),
-              get().failNodeId === id ? null : get().failNodeId,
-            ),
-            groupLabels: pruneGroupLabels(
-              get().groupLabels,
-              get().nodes.filter((node) => node.id !== id),
-            ),
+            failedNodeIds: pruneFailedNodeIds(get().failedNodeIds, nextNodes),
+            failNodeId: resolveFailNodeId(nextNodes, get().failNodeId === id ? null : get().failNodeId),
+            groupLabels: nextGroupLabels,
+            selectedLabelId:
+              get().selectedLabelId && nextGroupLabels.some((label) => label.id === get().selectedLabelId)
+                ? get().selectedLabelId
+                : null,
             ...nodeSelection(get().selectedNodeIds.filter((entry) => entry !== id)),
             ...(() => {
               const remaining = get().nodes.filter((node) => node.id !== id)
@@ -1733,6 +1778,7 @@ export const usePipelineStore = create<PipelineState>()(
             selectedEdgeId: edge.id,
             ...nodeSelection([]),
             editMode: true,
+            vectorDrawMode: false,
             presetId: 'custom',
           })
         },
@@ -1756,6 +1802,56 @@ export const usePipelineStore = create<PipelineState>()(
             selectedEdgeId: edge.id,
             ...nodeSelection([]),
             editMode: true,
+            vectorDrawMode: false,
+            presetId: 'custom',
+          })
+        },
+
+        addDrawnEdge: (start, end) => {
+          if (vectorDrawEndsMatch(start, end)) {
+            set({ toast: start.nodeId || end.nodeId ? 'Choose two different nodes for a connection.' : 'Draw a longer vector.' })
+            return
+          }
+          if (start.nodeId && end.nodeId) {
+            const exists = get().edges.some(
+              (edge) =>
+                (edge.source === start.nodeId && edge.target === end.nodeId) ||
+                (edge.source === end.nodeId && edge.target === start.nodeId),
+            )
+            if (exists) {
+              set({ toast: 'Those nodes are already connected.' })
+              return
+            }
+          }
+          if (get().edges.length >= MAX_PIPELINE_EDGES) {
+            set({ toast: `A pipeline can have at most ${MAX_PIPELINE_EDGES} vectors.` })
+            return
+          }
+          pushHistory()
+          const sourceColor = start.nodeId
+            ? (get().nodes.find((node) => node.id === start.nodeId)?.color ?? '#69BFE0')
+            : '#69BFE0'
+          const source = start.nodeId ?? FREE_EDGE_END
+          const target = end.nodeId ?? FREE_EDGE_END
+          const edge = normalizeEdges([
+            {
+              ...defaultEdge(source, target, sourceColor),
+              ...(start.nodeId ? {} : { sourcePoint: start.point }),
+              ...(end.nodeId ? {} : { targetPoint: end.point }),
+              curveOffset: [0, 0.45, 0],
+            },
+          ])[0]
+          if (!edge) return
+          const edges = [...get().edges, edge]
+          set({
+            edges,
+            interruptEdgeId: resolveInterruptEdgeId(edges, get().interruptEdgeId),
+            selectedEdgeId: edge.id,
+            selectedLabelId: null,
+            ...nodeSelection([]),
+            selectionEpoch: get().selectionEpoch + 1,
+            editMode: true,
+            vectorDrawMode: true,
             presetId: 'custom',
           })
         },
@@ -1808,6 +1904,7 @@ export const usePipelineStore = create<PipelineState>()(
             failNodeId: resolveFailNodeId(previous.nodes, get().failNodeId),
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
             presetId: 'custom',
           })
         },
@@ -1831,6 +1928,7 @@ export const usePipelineStore = create<PipelineState>()(
             failNodeId: resolveFailNodeId(next.nodes, get().failNodeId),
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
             presetId: 'custom',
           })
         },
@@ -1874,6 +1972,7 @@ export const usePipelineStore = create<PipelineState>()(
             groupLabels: [...get().groupLabels, ...pasted.groupLabels],
             ...nodeSelection(pasted.nodes.map((node) => node.id)),
             selectedEdgeId: pasted.nodes.length === 0 ? (pasted.edges[0]?.id ?? null) : null,
+            selectedLabelId: null,
             presetId: 'custom',
             toast: 'Pasted selection.',
           })
@@ -1888,6 +1987,10 @@ export const usePipelineStore = create<PipelineState>()(
           const state = get()
           if (state.selectedEdgeId) {
             state.removeEdge(state.selectedEdgeId)
+            return
+          }
+          if (state.selectedLabelId) {
+            state.removeGroupLabel(state.selectedLabelId)
             return
           }
           if (state.selectedNodeIds.length === 0) {
@@ -1978,6 +2081,7 @@ export const usePipelineStore = create<PipelineState>()(
             savedPipelineName: null,
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
             selectedSignal: null,
             interruptedEdgeIds: [],
             interruptEdgeId: resolveInterruptEdgeId(cloned.edges, 'e-otel-vl'),
@@ -2000,6 +2104,7 @@ export const usePipelineStore = create<PipelineState>()(
             spacingGuides: true,
             lockZAxis: false,
             editMode: false,
+            vectorDrawMode: false,
             toolbarVisible: true,
             toast: 'Restored Observability Pipeline preset.',
           })
@@ -2034,6 +2139,8 @@ export const usePipelineStore = create<PipelineState>()(
             savedPipelineName: null,
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
+            vectorDrawMode: false,
             selectedSignal: null,
             interruptedEdgeIds: [],
             interruptEdgeId: resolveInterruptEdgeId(cloned.edges, null),
@@ -2081,6 +2188,8 @@ export const usePipelineStore = create<PipelineState>()(
             savedPipelineName: null,
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
+            vectorDrawMode: false,
             toast: 'Imported topology JSON.',
           })
         },
@@ -2108,6 +2217,8 @@ export const usePipelineStore = create<PipelineState>()(
             savedPipelineName: name,
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
+            vectorDrawMode: false,
             toast: `Loaded ${name}.`,
           })
         },
@@ -2137,6 +2248,8 @@ export const usePipelineStore = create<PipelineState>()(
             toolbarVisible: false,
             ...nodeSelection([]),
             selectedEdgeId: null,
+            selectedLabelId: null,
+            vectorDrawMode: false,
             toast: null,
           })
         },

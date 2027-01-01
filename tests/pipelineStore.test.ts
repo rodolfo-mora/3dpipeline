@@ -95,6 +95,50 @@ test('detailed views swap canvases and keep the parent map', async () => {
   assert.equal(usePipelineStore.getState().nodes.length, parentCount)
 })
 
+test('selecting a label clears node and vector selection', async () => {
+  await waitForHydration()
+  setRegionLayout(9)
+  const store = usePipelineStore.getState()
+  store.addGroupLabel('Testing')
+  const labelId = usePipelineStore.getState().groupLabels.at(-1)?.id
+  assert.ok(labelId)
+  usePipelineStore.getState().selectNode('vm')
+  usePipelineStore.getState().selectLabel(labelId)
+  const live = usePipelineStore.getState()
+  const epoch = live.selectionEpoch
+  assert.equal(live.selectedLabelId, labelId)
+  assert.equal(live.selectedNodeId, null)
+  assert.equal(live.selectedEdgeId, null)
+  assert.equal(live.editMode, true)
+  live.selectLabel(labelId)
+  assert.equal(usePipelineStore.getState().selectionEpoch, epoch + 1)
+  live.selectNode(null)
+  assert.equal(usePipelineStore.getState().selectedLabelId, null)
+  live.removeGroupLabel(labelId)
+})
+
+test('drawing a vector keeps draw mode and stores the chosen ends', async () => {
+  await waitForHydration()
+  setRegionLayout(9)
+  usePipelineStore.setState({ embedMode: false, editMode: false, vectorDrawMode: false })
+  const before = usePipelineStore.getState().edges.length
+  usePipelineStore.getState().setVectorDrawMode(true)
+  usePipelineStore.getState().addDrawnEdge(
+    { nodeId: 'vm', point: [0, 0.2, 0] },
+    { nodeId: null, point: [3.2, 0.2, 1.4] },
+  )
+  const live = usePipelineStore.getState()
+  const edge = live.edges.at(-1)
+  assert.equal(live.vectorDrawMode, true)
+  assert.equal(live.editMode, true)
+  assert.equal(live.edges.length, before + 1)
+  assert.equal(edge?.source, 'vm')
+  assert.equal(edge?.target, '')
+  assert.deepEqual(edge?.targetPoint, [3.2, 0.2, 1.4])
+  live.removeEdge(edge!.id)
+  live.setVectorDrawMode(false)
+})
+
 test('embeds can open and leave a detailed view without editing it', async () => {
   await waitForHydration()
   setRegionLayout(9)

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { ControlBar } from './components/ControlBar'
 import { DetailBreadcrumb } from './components/DetailBreadcrumb'
 import { EditorPanel } from './components/EditorPanel'
+import { InsertToolbar } from './components/InsertToolbar'
 import { FlyoverBar } from './components/FlyoverBar'
 import { LoginScreen } from './components/LoginScreen'
 import { PipelineScene2D } from './components/PipelineScene2D'
@@ -20,6 +21,8 @@ export default function App() {
   const sceneRef = useRef<PipelineSceneHandle | null>(null)
   const viewMode = usePipelineStore((state) => state.viewMode)
   const editMode = usePipelineStore((state) => state.editMode)
+  const vectorDrawMode = usePipelineStore((state) => state.vectorDrawMode)
+  const setVectorDrawMode = usePipelineStore((state) => state.setVectorDrawMode)
   const toolbarVisible = usePipelineStore((state) => state.toolbarVisible !== false)
   const toggleToolbar = usePipelineStore((state) => state.toggleToolbar)
   const editorWidth = usePipelineStore((state) => state.editorWidth)
@@ -162,6 +165,11 @@ export default function App() {
         return
       }
       const meta = event.metaKey || event.ctrlKey
+      if (event.key === 'Escape' && usePipelineStore.getState().vectorDrawMode) {
+        event.preventDefault()
+        setVectorDrawMode(false)
+        return
+      }
       if (meta && event.key.toLowerCase() === 'z') {
         event.preventDefault()
         if (event.shiftKey) redo()
@@ -210,7 +218,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [copySelection, deleteSelection, duplicateSelection, embedMode, nudgeSelection, pasteClipboard, redo, undo])
+  }, [copySelection, deleteSelection, duplicateSelection, embedMode, nudgeSelection, pasteClipboard, redo, setVectorDrawMode, undo])
 
   useEffect(() => {
     const onResize = () => {
@@ -325,10 +333,13 @@ export default function App() {
             <div className="absolute inset-0">
               {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
               <DetailBreadcrumb />
+              <InsertToolbar />
               <div className={`pointer-events-none absolute left-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block ${toolbarVisible ? 'top-3' : 'top-10'}`}>
-                {viewMode === '2d'
-                  ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · WASD to move · Scroll to zoom'
-                  : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · WASD to move · Scroll to zoom'}
+                {vectorDrawMode
+                  ? 'Click or drag to draw a vector · Esc to cancel'
+                  : viewMode === '2d'
+                    ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · WASD to move · Scroll to zoom'
+                    : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · WASD to move · Scroll to zoom'}
               </div>
               {alertActive && (
                 <div className={`pointer-events-none absolute right-3 rounded-full border border-[#F27570]/50 bg-[#F27570]/10 px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-[#F27570] ${toolbarVisible ? 'top-3' : 'top-10'}`}>

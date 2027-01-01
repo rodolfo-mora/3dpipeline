@@ -257,6 +257,9 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const selectedNodeId = usePipelineStore((state) => state.selectedNodeId)
   const selectedNodeIds = usePipelineStore((state) => state.selectedNodeIds)
   const selectedEdgeId = usePipelineStore((state) => state.selectedEdgeId)
+  const selectedLabelId = usePipelineStore((state) => state.selectedLabelId)
+  const selectionEpoch = usePipelineStore((state) => state.selectionEpoch)
+  const selectLabel = usePipelineStore((state) => state.selectLabel)
   const backgroundColor = usePipelineStore((state) => state.backgroundColor)
   const floorColor = usePipelineStore((state) => state.floorColor)
   const labelColor = usePipelineStore((state) => state.labelColor)
@@ -347,7 +350,6 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   const [nodeType, setNodeType] = useState('VictoriaMetrics')
   const [quantity, setQuantity] = useState(1)
   const [labelText, setLabelText] = useState('')
-  const [selectedLabelId, setSelectedLabelId] = useState<string | null>(null)
   const selectedLabel = groupLabels.find((label) => label.id === selectedLabelId) ?? groupLabels[0] ?? null
   const typeOptions = useMemo(() => {
     const seen = new Set<string>()
@@ -369,9 +371,16 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   }, [nodes])
   const currentQuantity = nodesOfTypeInRegion(nodes, nodeType, activeRegion).length
   const selectedNodeKey = (selectedNodeIds ?? []).join('|')
-  const selectionToken = selectedEdgeId ? `edge:${selectedEdgeId}` : selectedNodeKey ? `nodes:${selectedNodeKey}` : ''
+  const selectionToken = selectedEdgeId
+    ? `edge:${selectedEdgeId}`
+    : selectedLabelId
+      ? `label:${selectedLabelId}:${selectionEpoch}`
+      : selectedNodeKey
+        ? `nodes:${selectedNodeKey}`
+        : ''
   const [tab, setTab] = useState<EditorTab>(() => {
     if (selectedEdgeId) return 'vectors'
+    if (selectedLabelId) return 'labels'
     if (selectedNodeKey) return 'nodes'
     return 'scene'
   })
@@ -380,6 +389,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
   if (selectionToken !== seenSelection) {
     setSeenSelection(selectionToken)
     if (selectedEdgeId) setTab('vectors')
+    else if (selectedLabelId) setTab('labels')
     else if (selectedNodeKey) setTab('nodes')
   }
 
@@ -714,7 +724,7 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
                 <button
                   key={label.id}
                   type="button"
-                  onClick={() => setSelectedLabelId(label.id)}
+                  onClick={() => selectLabel(label.id)}
                   className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-left ${
                     selectedLabel?.id === label.id ? 'border-[var(--theme-accent)] bg-[var(--theme-panel)]' : 'border-[var(--theme-border)] bg-[var(--theme-panel)]/40'
                   }`}
@@ -739,7 +749,6 @@ export function EditorPanel({ sceneRef }: { sceneRef: RefObject<PipelineSceneHan
                   type="button"
                   onClick={() => {
                     removeGroupLabel(selectedLabel.id)
-                    setSelectedLabelId(null)
                   }}
                   className="rounded-md p-1 text-red-400 hover:bg-red-500/10"
                   title="Delete label"
