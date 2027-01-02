@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
+import { findPipelineNameConflict, pipelineNameConflictMessage, pipelineNamesMatch } from './pipelineNames.mjs'
 import { createPipelineStore } from './store.mjs'
 
 const PORT = Number(process.env.PORT ?? 8787)
@@ -283,11 +284,16 @@ async function handleApi(req, res, url) {
       sendJson(res, 400, { error: 'A pipeline name and snapshot are required.' })
       return
     }
+    const name = body.name.trim()
+    if (findPipelineNameConflict(await store.listPipelines(), name)) {
+      sendJson(res, 409, { error: pipelineNameConflictMessage(name) })
+      return
+    }
     const now = new Date().toISOString()
     const id = createId()
     const snapshot = JSON.stringify(body.snapshot)
-    await store.insertPipeline(id, body.name.trim(), snapshot, now, now)
-    await saveVersion(id, body.name.trim(), snapshot, now)
+    await store.insertPipeline(id, name, snapshot, now, now)
+    await saveVersion(id, name, snapshot, now)
     sendJson(res, 201, toPipelineRecord(await store.getPipeline(id)))
     return
   }
@@ -306,10 +312,18 @@ async function handleApi(req, res, url) {
       sendJson(res, 400, { error: 'A pipeline name and snapshot are required.' })
       return
     }
+    const trimmed = name.trim()
+    if (
+      !pipelineNamesMatch(trimmed, existing.name) &&
+      findPipelineNameConflict(await store.listPipelines(), trimmed, id)
+    ) {
+      sendJson(res, 409, { error: pipelineNameConflictMessage(trimmed) })
+      return
+    }
     const now = new Date().toISOString()
     const encoded = JSON.stringify(snapshot)
-    await store.updatePipeline(name.trim(), encoded, now, id)
-    await saveVersion(id, name.trim(), encoded, now)
+    await store.updatePipeline(trimmed, encoded, now, id)
+    await saveVersion(id, trimmed, encoded, now)
     sendJson(res, 200, toPipelineRecord(await store.getPipeline(id)))
     return
   }

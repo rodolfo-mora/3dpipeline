@@ -1,6 +1,5 @@
 import { AlertTriangle, Box, Pause, Play, Square } from 'lucide-react'
 import { clampRegion, regionGridSize, regionIds } from '../lib/constants'
-import { edgeDisplayName } from '../lib/edgeGeometry'
 import { clampAnimationDuration } from '../lib/regionAnimation'
 import { usePipelineStore } from '../store/usePipelineStore'
 
@@ -27,24 +26,12 @@ export function FlyoverBar() {
   const alertActive = usePipelineStore((state) => state.alertActive)
   const toggleTrafficMode = usePipelineStore((state) => state.toggleTrafficMode)
   const toggleAlert = usePipelineStore((state) => state.toggleAlert)
-  const interruptedEdgeIds = usePipelineStore((state) => state.interruptedEdgeIds)
-  const failedNodeIds = usePipelineStore((state) => state.failedNodeIds)
   const nodes = usePipelineStore((state) => state.nodes)
-  const edges = usePipelineStore((state) => state.edges)
   const incidentPlaying = usePipelineStore((state) => state.incidentPlaying)
   const incidentSteps = usePipelineStore((state) => state.incidentSteps)
   const playIncidentSequence = usePipelineStore((state) => state.playIncidentSequence)
   const stopIncidentSequence = usePipelineStore((state) => state.stopIncidentSequence)
   const canPlay = animationStops.length >= 2 && !detailNodeId
-  const interruptedNames = interruptedEdgeIds
-    .map((id) => {
-      const edge = edges.find((entry) => entry.id === id)
-      return edge ? edgeDisplayName(edge, nodes) : id
-    })
-    .join(', ')
-  const failedNames = failedNodeIds
-    .map((id) => nodes.find((node) => node.id === id)?.label ?? id)
-    .join(', ')
 
   return (
     <>
@@ -187,13 +174,6 @@ export function FlyoverBar() {
             {nodeSpin ? <Pause size={11} /> : <Play size={11} />}
             {nodeSpin ? 'Stop node spin' : 'Spin nodes'}
           </button>
-          {(interruptedNames || failedNames) && (
-            <div className="max-w-[220px] font-mono text-[9px] text-[var(--theme-muted)]">
-              {interruptedNames ? `Interrupted: ${interruptedNames}` : ''}
-              {interruptedNames && failedNames ? ' · ' : ''}
-              {failedNames ? `Failed: ${failedNames}` : ''}
-            </div>
-          )}
         </div>
       </div>
     </>

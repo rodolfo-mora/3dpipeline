@@ -407,35 +407,44 @@ export function TopologyPanel() {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-1.5">
+                    <div className="space-y-1.5">
                       <button
                         type="button"
                         onClick={() => void loadPipeline(pipeline.id)}
-                        className="min-w-0 flex-1 truncate text-left font-mono text-[10px] text-[var(--theme-text)]"
-                        aria-label={`Load ${pipeline.name}`}
+                        className="w-full min-w-0 text-left font-mono text-[10px] text-[var(--theme-text)]"
+                        aria-label={`Load ${pipeline.name} saved ${new Date(pipeline.updatedAt).toLocaleString()}`}
                       >
-                        <FolderOpen size={12} className="mr-1.5 inline text-[var(--theme-muted)]" />
-                        {pipeline.name}
+                        <span className="flex min-w-0 items-start">
+                          <FolderOpen size={12} className="mt-0.5 mr-1.5 shrink-0 text-[var(--theme-muted)]" />
+                          <span className="min-w-0 break-words">{pipeline.name}</span>
+                        </span>
+                        <span className="mt-0.5 block pl-[18px] font-mono text-[9px] text-[var(--theme-muted)]">
+                          {new Date(pipeline.updatedAt).toLocaleString()}
+                        </span>
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Share ${pipeline.name}`}
-                        onClick={() => void sharePipeline(pipeline.id, pipeline.name)}
-                        disabled={sharingId === pipeline.id}
-                        className={panelButton}
-                      >
-                        <Link2 size={12} />
-                        Share
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${pipeline.name}`}
-                        onClick={() => setPendingDeleteId(pipeline.id)}
-                        className={`${panelButton} border-[#F27570] text-[#F27570]`}
-                      >
-                        <Trash2 size={12} />
-                        Delete
-                      </button>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          title="Share"
+                          aria-label={`Share ${pipeline.name} saved ${new Date(pipeline.updatedAt).toLocaleString()}`}
+                          onClick={() => void sharePipeline(pipeline.id, pipeline.name)}
+                          disabled={sharingId === pipeline.id}
+                          className={panelButton}
+                        >
+                          <Link2 size={12} />
+                          Share
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete"
+                          aria-label={`Delete ${pipeline.name} saved ${new Date(pipeline.updatedAt).toLocaleString()}`}
+                          onClick={() => setPendingDeleteId(pipeline.id)}
+                          className={`${panelButton} border-[#F27570] text-[#F27570]`}
+                        >
+                          <Trash2 size={12} />
+                          Delete
+                        </button>
+                      </div>
                     </div>
                   )}
                 </li>

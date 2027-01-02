@@ -9,7 +9,7 @@
     "dev:api": "node --experimental-sqlite server/index.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --experimental-sqlite --experimental-strip-types --import ./tests/register-ts.mjs --test tests/pipeline.test.ts tests/pipelineStore.test.ts tests/store.test.mjs",
+    "test": "node --experimental-sqlite --experimental-strip-types --import ./tests/register-ts.mjs --test tests/pipeline.test.ts tests/pipelineStore.test.ts tests/store.test.mjs tests/pipelineNames.test.mjs",
     "preview": "vite preview",
     "start": "node --experimental-sqlite server/index.mjs"
   },
