@@ -18,7 +18,6 @@ export function FlyoverBar() {
   const stopRegionAnimation = usePipelineStore((state) => state.stopRegionAnimation)
   const flyToRegion = usePipelineStore((state) => state.flyToRegion)
   const detailNodeId = usePipelineStore((state) => state.detailNodeId)
-  const leaveDetailView = usePipelineStore((state) => state.leaveDetailView)
   const toggleAutoRotate = usePipelineStore((state) => state.toggleAutoRotate)
   const toggleNodeSpin = usePipelineStore((state) => state.toggleNodeSpin)
   const toggleViewMode = usePipelineStore((state) => state.toggleViewMode)
@@ -35,43 +34,35 @@ export function FlyoverBar() {
 
   return (
     <>
-      <div className={`pointer-events-auto absolute left-3 z-20 rounded-[8px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-panel)_94%,transparent)] p-1.5 shadow-lg ${detailNodeId ? 'top-14' : 'top-3'}`}>
-        <div className="mb-1 px-0.5 font-mono text-[9px] text-[var(--theme-muted)]">
-          {detailNodeId ? 'Detailed view' : `Region ${activeRegion}`}
+      {detailNodeId ? null : (
+        <div className="pointer-events-auto absolute left-3 top-3 z-20 rounded-[8px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-panel)_94%,transparent)] p-1.5 shadow-lg">
+          <div className="mb-1 px-0.5 font-mono text-[9px] text-[var(--theme-muted)]">
+            Region {activeRegion}
+          </div>
+          <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${grid}, minmax(0, 1fr))` }}>
+            {regionIds(regionCount).map((region) => {
+              const selected = region === activeRegion
+              return (
+                <button
+                  key={region}
+                  type="button"
+                  aria-pressed={selected}
+                  aria-label={`Region ${region}`}
+                  title={`Fly to region ${region}`}
+                  onClick={() => flyToRegion(region)}
+                  className={`h-7 w-7 rounded-[5px] border font-mono text-[10px] ${
+                    selected
+                      ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
+                      : 'border-[var(--theme-border)] text-[var(--theme-text)] hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent)]'
+                  }`}
+                >
+                  {region}
+                </button>
+              )
+            })}
+          </div>
         </div>
-        {detailNodeId ? (
-          <button
-            type="button"
-            onClick={leaveDetailView}
-            className="h-7 rounded-[5px] border border-[var(--theme-accent)] px-2 font-mono text-[10px] text-[var(--theme-accent)]"
-          >
-            Back
-          </button>
-        ) : (
-        <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${grid}, minmax(0, 1fr))` }}>
-          {regionIds(regionCount).map((region) => {
-            const selected = region === activeRegion
-            return (
-              <button
-                key={region}
-                type="button"
-                aria-pressed={selected}
-                aria-label={`Region ${region}`}
-                title={`Fly to region ${region}`}
-                onClick={() => flyToRegion(region)}
-                className={`h-7 w-7 rounded-[5px] border font-mono text-[10px] ${
-                  selected
-                    ? 'border-[var(--theme-accent)] text-[var(--theme-accent)]'
-                    : 'border-[var(--theme-border)] text-[var(--theme-text)] hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent)]'
-                }`}
-              >
-                {region}
-              </button>
-            )
-          })}
-        </div>
-        )}
-      </div>
+      )}
 
       <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
         <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-[8px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-panel)_94%,transparent)] px-2.5 py-1.5 shadow-lg">

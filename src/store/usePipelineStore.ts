@@ -11,6 +11,12 @@ import { copySelection, pasteClipboard, pasteOffsetForRegion, type TopologyClipb
 import { alignNodes, distributeNodes, nudgeNodes, type AlignMode, type FloorAxis } from '../lib/layout'
 import { captureIncidentStep, normalizeIncidentSteps } from '../lib/incidents'
 import {
+  DETAIL_SWAP_AT,
+  detailTransitionProgress,
+  shouldSkipDetailTransition,
+  type DetailTransition,
+} from '../lib/detailTransition'
+import {
   DEFAULT_FAILURE_INTERVAL_MAX,
   DEFAULT_FAILURE_INTERVAL_MIN,
   defaultFailNodeId,
@@ -259,6 +265,8 @@ interface PipelineState {
   setNodeDetailView: (id: string, enabled: boolean) => void
   enterDetailView: (id: string) => void
   leaveDetailView: () => void
+  advanceDetailTransition: () => void
+  detailTransition: DetailTransition | null
   setSelectedSignal: (signal: string | null) => void
   setInterruptEdgeId: (id: string | null) => void
   toggleInterruptFlow: () => void
@@ -792,11 +800,117 @@ export const usePipelineStore = create<PipelineState>()(
         })
       }
 
+      const commitEnterDetailView = (id: string, savedCameraView?: DetailTransition['savedCameraView']) => {
+        const state = get()
+        const node = state.nodes.find((entry) => entry.id === id)
+        if (!canOpenDetailView(node, state.detailNodeId) || !node) return
+        const canvas = state.detailViews[id] ?? emptyDetailCanvas()
+        setRegionLayout(1)
+        const cameraView = canvas.cameraView
+          ? clampCameraView(canvas.cameraView)
+          : cameraForRegion(state.cameraView, 1)
+        const parentCameraView = savedCameraView ?? state.cameraView
+        set({
+          parentNodes: structuredClone(state.nodes),
+          parentEdges: structuredClone(state.edges),
+          parentGroupLabels: structuredClone(state.groupLabels),
+          parentRegionCount: state.regionCount,
+          parentActiveRegion: state.activeRegion,
+          parentCameraView,
+          parentAlertSourceId: state.alertSourceId,
+          parentAlertTargetId: state.alertTargetId,
+          parentInterruptedEdgeIds: [...state.interruptedEdgeIds],
+          parentInterruptEdgeId: state.interruptEdgeId,
+          parentFailedNodeIds: [...state.failedNodeIds],
+          parentFailNodeId: state.failNodeId,
+          detailNodeId: id,
+          detailViews: state.detailViews[id]
+            ? cloneDetailViews(state.detailViews)
+            : { ...cloneDetailViews(state.detailViews), [id]: emptyDetailCanvas() },
+          nodes: normalizeNodes(
+            stripInnerDetailFlags(structuredClone(canvas.nodes)).map((entry) => ({
+              ...entry,
+              position: clampNodePosition(entry.position, state.nodeSize),
+            })),
+          ),
+          edges: normalizeEdges(structuredClone(canvas.edges)),
+          groupLabels: structuredClone(canvas.groupLabels ?? []),
+          regionCount: 1,
+          activeRegion: 1,
+          cameraView,
+          cameraSyncId: state.detailTransition ? state.cameraSyncId : state.cameraSyncId + 1,
+          liveViewOrigin: liveOriginFor(cameraView, 1),
+          animationPlaying: false,
+          animationPlaybackLoop: false,
+          animationPlaybackStops: null,
+          animationPlaybackDuration: null,
+          ...(() => {
+            const innerNodes = stripInnerDetailFlags(canvas.nodes)
+            const innerEdges = canvas.edges
+            const endpoints = resolveAlertEndpoints(innerNodes, null, null)
+            return {
+              alertSourceId: endpoints.sourceId,
+              alertTargetId: endpoints.targetId,
+              interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, innerEdges),
+              interruptEdgeId: resolveInterruptEdgeId(innerEdges, state.interruptEdgeId),
+              failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, innerNodes),
+              failNodeId: resolveFailNodeId(innerNodes, state.failNodeId),
+            }
+          })(),
+          history: [],
+          future: [],
+          ...nodeSelection([]),
+          selectedEdgeId: null,
+          selectedLabelId: null,
+          vectorDrawMode: false,
+        })
+      }
+
+      const commitLeaveDetailView = (savedCameraView?: DetailTransition['savedCameraView']) => {
+        const state = get()
+        if (!state.detailNodeId) return
+        const detailViews = writeDetailCanvas(
+          state.detailViews,
+          state.detailNodeId,
+          captureDetailCanvas(state.nodes, state.edges, state.groupLabels, savedCameraView ?? state.cameraView),
+        )
+        setRegionLayout(state.parentRegionCount)
+        set({
+          nodes: normalizeNodes(structuredClone(state.parentNodes)),
+          edges: normalizeEdges(structuredClone(state.parentEdges)),
+          groupLabels: structuredClone(state.parentGroupLabels),
+          regionCount: state.parentRegionCount,
+          activeRegion: state.parentActiveRegion,
+          cameraView: state.parentCameraView,
+          cameraSyncId: state.detailTransition ? state.cameraSyncId : state.cameraSyncId + 1,
+          liveViewOrigin: liveOriginFor(state.parentCameraView, state.parentActiveRegion),
+          detailViews,
+          alertSourceId: state.parentAlertSourceId,
+          alertTargetId: state.parentAlertTargetId,
+          interruptedEdgeIds: [...state.parentInterruptedEdgeIds],
+          interruptEdgeId: state.parentInterruptEdgeId,
+          failedNodeIds: [...state.parentFailedNodeIds],
+          failNodeId: state.parentFailNodeId,
+          ...closedDetailState(),
+          animationPlaying: false,
+          animationPlaybackLoop: false,
+          animationPlaybackStops: null,
+          animationPlaybackDuration: null,
+          history: [],
+          future: [],
+          ...nodeSelection([]),
+          selectedEdgeId: null,
+          selectedLabelId: null,
+          vectorDrawMode: false,
+        })
+      }
+
       return {
         nodes: initial.nodes,
         edges: initial.edges,
         groupLabels: [],
         detailNodeId: null,
+        detailTransition: null,
         detailViews: {},
         parentNodes: [],
         parentEdges: [],
@@ -1037,6 +1151,7 @@ export const usePipelineStore = create<PipelineState>()(
           })
         },
         jumpToRegion: (region) => {
+          if (get().detailTransition) return
           const activeRegion = clampRegion(region)
           const center = regionCenter(activeRegion)
           set({
@@ -1053,6 +1168,7 @@ export const usePipelineStore = create<PipelineState>()(
         flyToRegion: (region) => {
           const target = clampRegion(region)
           const state = get()
+          if (state.detailTransition) return
           if (!state.animationPlaying && state.activeRegion === target) return
 
           let origin = state.liveViewOrigin
@@ -1122,7 +1238,7 @@ export const usePipelineStore = create<PipelineState>()(
         setAnimationSpin: (spin) => set({ animationSpin: spin }),
         setAnimationDuration: (duration) => set({ animationDuration: clampAnimationDuration(duration) }),
         playRegionAnimation: (options) => {
-          if (get().detailNodeId) return
+          if (get().detailNodeId || get().detailTransition) return
           const stops = clampAnimationStops(get().animationStops)
           if (stops.length < 2) {
             set({ toast: 'Add at least two regions to play an animation.' })
@@ -1197,106 +1313,64 @@ export const usePipelineStore = create<PipelineState>()(
 
         enterDetailView: (id) => {
           const state = get()
+          if (state.detailTransition) return
           const node = state.nodes.find((entry) => entry.id === id)
           if (!canOpenDetailView(node, state.detailNodeId) || !node) return
           get().stopRegionAnimation()
-          const canvas = state.detailViews[id] ?? emptyDetailCanvas()
-          setRegionLayout(1)
-          const cameraView = canvas.cameraView
-            ? clampCameraView(canvas.cameraView)
-            : cameraForRegion(state.cameraView, 1)
+          if (shouldSkipDetailTransition()) {
+            commitEnterDetailView(id)
+            return
+          }
           set({
-            parentNodes: structuredClone(state.nodes),
-            parentEdges: structuredClone(state.edges),
-            parentGroupLabels: structuredClone(state.groupLabels),
-            parentRegionCount: state.regionCount,
-            parentActiveRegion: state.activeRegion,
-            parentCameraView: state.cameraView,
-            parentAlertSourceId: state.alertSourceId,
-            parentAlertTargetId: state.alertTargetId,
-            parentInterruptedEdgeIds: [...state.interruptedEdgeIds],
-            parentInterruptEdgeId: state.interruptEdgeId,
-            parentFailedNodeIds: [...state.failedNodeIds],
-            parentFailNodeId: state.failNodeId,
-            detailNodeId: id,
-            detailViews: state.detailViews[id]
-              ? cloneDetailViews(state.detailViews)
-              : { ...cloneDetailViews(state.detailViews), [id]: emptyDetailCanvas() },
-            nodes: normalizeNodes(
-              stripInnerDetailFlags(structuredClone(canvas.nodes)).map((entry) => ({
-                ...entry,
-                position: clampNodePosition(entry.position, state.nodeSize),
-              })),
-            ),
-            edges: normalizeEdges(structuredClone(canvas.edges)),
-            groupLabels: structuredClone(canvas.groupLabels ?? []),
-            regionCount: 1,
-            activeRegion: 1,
-            cameraView,
-            cameraSyncId: state.cameraSyncId + 1,
-            liveViewOrigin: liveOriginFor(cameraView, 1),
-            animationPlaying: false,
-            animationPlaybackLoop: false,
-            animationPlaybackStops: null,
-            animationPlaybackDuration: null,
-            ...(() => {
-              const innerNodes = stripInnerDetailFlags(canvas.nodes)
-              const innerEdges = canvas.edges
-              const endpoints = resolveAlertEndpoints(innerNodes, null, null)
-              return {
-                alertSourceId: endpoints.sourceId,
-                alertTargetId: endpoints.targetId,
-                interruptedEdgeIds: pruneInterruptedEdgeIds(state.interruptedEdgeIds, innerEdges),
-                interruptEdgeId: resolveInterruptEdgeId(innerEdges, state.interruptEdgeId),
-                failedNodeIds: pruneFailedNodeIds(state.failedNodeIds, innerNodes),
-                failNodeId: resolveFailNodeId(innerNodes, state.failNodeId),
-              }
-            })(),
-            history: [],
-            future: [],
-            ...nodeSelection([]),
-            selectedEdgeId: null,
-            selectedLabelId: null,
-            vectorDrawMode: false,
+            detailTransition: {
+              kind: 'enter',
+              nodeId: id,
+              nodeX: node.position[0],
+              nodeZ: node.position[2],
+              startedAt: performance.now(),
+              swapped: false,
+              savedCameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
+            },
           })
         },
 
         leaveDetailView: () => {
           const state = get()
-          if (!state.detailNodeId) return
-          const detailViews = writeDetailCanvas(
-            state.detailViews,
-            state.detailNodeId,
-            captureDetailCanvas(state.nodes, state.edges, state.groupLabels, state.cameraView),
-          )
-          setRegionLayout(state.parentRegionCount)
+          if (state.detailTransition || !state.detailNodeId) return
+          const host = state.parentNodes.find((node) => node.id === state.detailNodeId)
+          if (shouldSkipDetailTransition()) {
+            commitLeaveDetailView()
+            return
+          }
           set({
-            nodes: normalizeNodes(structuredClone(state.parentNodes)),
-            edges: normalizeEdges(structuredClone(state.parentEdges)),
-            groupLabels: structuredClone(state.parentGroupLabels),
-            regionCount: state.parentRegionCount,
-            activeRegion: state.parentActiveRegion,
-            cameraView: state.parentCameraView,
-            cameraSyncId: state.cameraSyncId + 1,
-            liveViewOrigin: liveOriginFor(state.parentCameraView, state.parentActiveRegion),
-            detailViews,
-            alertSourceId: state.parentAlertSourceId,
-            alertTargetId: state.parentAlertTargetId,
-            interruptedEdgeIds: [...state.parentInterruptedEdgeIds],
-            interruptEdgeId: state.parentInterruptEdgeId,
-            failedNodeIds: [...state.parentFailedNodeIds],
-            failNodeId: state.parentFailNodeId,
-            ...closedDetailState(),
-            animationPlaying: false,
-            animationPlaybackLoop: false,
-            animationPlaybackStops: null,
-            animationPlaybackDuration: null,
-            history: [],
-            future: [],
-            ...nodeSelection([]),
-            selectedEdgeId: null,
-            selectedLabelId: null,
-            vectorDrawMode: false,
+            detailTransition: {
+              kind: 'leave',
+              nodeId: state.detailNodeId,
+              nodeX: host?.position[0] ?? 0,
+              nodeZ: host?.position[2] ?? 0,
+              startedAt: performance.now(),
+              swapped: false,
+              savedCameraView: state.cameraView ? clampCameraView(state.cameraView) : null,
+            },
+          })
+        },
+
+        advanceDetailTransition: () => {
+          const transition = get().detailTransition
+          if (!transition) return
+          const progress = detailTransitionProgress(transition.startedAt)
+          if (!transition.swapped && progress >= DETAIL_SWAP_AT) {
+            if (transition.kind === 'enter') commitEnterDetailView(transition.nodeId, transition.savedCameraView)
+            else commitLeaveDetailView(transition.savedCameraView)
+            set({ detailTransition: { ...transition, swapped: true } })
+          }
+          if (detailTransitionProgress(transition.startedAt) < 1) return
+          const live = get()
+          const cameraView = live.cameraView
+          set({
+            detailTransition: null,
+            cameraSyncId: live.cameraSyncId + 1,
+            liveViewOrigin: liveOriginFor(cameraView, live.activeRegion),
           })
         },
 
@@ -2051,6 +2125,7 @@ export const usePipelineStore = create<PipelineState>()(
             edges: cloned.edges,
             groupLabels: [],
             detailViews: {},
+            detailTransition: null,
             ...closedDetailState(),
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
             floorColor: DEFAULT_FLOOR_COLOR,
@@ -2121,6 +2196,7 @@ export const usePipelineStore = create<PipelineState>()(
             edges: cloned.edges,
             groupLabels: [],
             detailViews: {},
+            detailTransition: null,
             ...closedDetailState(),
             regionCount: DEFAULT_REGION_COUNT,
             backgroundColor: DEFAULT_BACKGROUND_COLOR,
@@ -2182,6 +2258,7 @@ export const usePipelineStore = create<PipelineState>()(
               fontSize: snapshot.labelFontSize ?? get().labelFontSize,
             }),
             detailViews: pruneDetailViews(snapshot.detailViews, snapshot.nodes),
+            detailTransition: null,
             ...closedDetailState(),
             presetId: 'custom',
             savedPipelineId: null,
@@ -2211,6 +2288,7 @@ export const usePipelineStore = create<PipelineState>()(
               fontSize: snapshot.labelFontSize ?? get().labelFontSize,
             }),
             detailViews: pruneDetailViews(snapshot.detailViews, snapshot.nodes),
+            detailTransition: null,
             ...closedDetailState(),
             presetId: 'custom',
             savedPipelineId: id,
@@ -2239,6 +2317,7 @@ export const usePipelineStore = create<PipelineState>()(
               fontSize: snapshot.labelFontSize ?? get().labelFontSize,
             }),
             detailViews: pruneDetailViews(snapshot.detailViews, snapshot.nodes),
+            detailTransition: null,
             ...closedDetailState(),
             presetId: 'custom',
             savedPipelineId: null,
@@ -2553,6 +2632,7 @@ export const usePipelineStore = create<PipelineState>()(
             ? { ...detailViews, [detailHost.id]: detailCanvas ?? emptyDetailCanvas() }
             : detailViews,
           detailNodeId: detailHost ? detailHost.id : null,
+          detailTransition: null,
           parentNodes: detailHost ? structuredClone(parentNodes) : [],
           parentEdges: detailHost ? structuredClone(parentEdges) : [],
           parentGroupLabels: detailHost ? structuredClone(parentGroupLabels) : [],

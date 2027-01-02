@@ -39,6 +39,12 @@ import { bindCanvasMoveKeys, floorMoveFromOrbit } from '../lib/canvasMove'
 import { nodeIconImage } from '../lib/nodeIcons'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
 import {
+  DETAIL_SWAP_AT,
+  detailTransitionProgress,
+  easeInOut,
+  lerp,
+} from '../lib/detailTransition'
+import {
   curveOffsetFromMidpoint,
   edgeCurveGeometry,
   sampleEdgeCurve,
@@ -632,6 +638,14 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     let lastCameraSave = 0
     const canvasMove = bindCanvasMoveKeys()
     const animationPlayback = { active: false, baseRadius: orbit.radius }
+    const detailPlayback = {
+      active: false,
+      startedAt: 0,
+      swapped: false,
+      fromX: 0,
+      fromZ: 0,
+      fromRadius: orbit.radius,
+    }
     const applyOrbit = () => {
       applyCamera(camera, orbit)
       key.position.set(orbit.targetX + 6.5, 15, orbit.targetZ + 8.5)
@@ -677,7 +691,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     }
     applyStoredCameraRef.current = applyStoredCamera
     const unsubscribeCamera = usePipelineStore.subscribe((state, previous) => {
-      if (state.cameraSyncId !== previous.cameraSyncId) applyStoredCamera()
+      if (state.cameraSyncId !== previous.cameraSyncId && !state.detailTransition) applyStoredCamera()
     })
     const unsubscribeVectorDraw = usePipelineStore.subscribe((state, previous) => {
       if (state.vectorDrawMode === previous.vectorDrawMode) return
@@ -1186,11 +1200,55 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         : DEFAULT_SPIN_SPEED
 
       let animationState = usePipelineStore.getState()
+      if (animationState.detailTransition) {
+        animationState.advanceDetailTransition()
+        animationState = usePipelineStore.getState()
+      }
+      const detailTransition = animationState.detailTransition
+      if (detailTransition) {
+        if (!detailPlayback.active || detailPlayback.startedAt !== detailTransition.startedAt) {
+          detailPlayback.active = true
+          detailPlayback.startedAt = detailTransition.startedAt
+          detailPlayback.swapped = false
+          detailPlayback.fromX = orbit.targetX
+          detailPlayback.fromZ = orbit.targetZ
+          detailPlayback.fromRadius = orbit.radius
+        }
+        if (detailTransition.swapped && !detailPlayback.swapped) {
+          detailPlayback.swapped = true
+          orbit.targetX = detailTransition.kind === 'enter' ? 0 : detailTransition.nodeX
+          orbit.targetZ = detailTransition.kind === 'enter' ? 0 : detailTransition.nodeZ
+          orbit.radius = MIN_CAMERA_RADIUS
+          detailPlayback.fromX = orbit.targetX
+          detailPlayback.fromZ = orbit.targetZ
+          detailPlayback.fromRadius = orbit.radius
+        }
+        const progress = detailTransitionProgress(detailTransition.startedAt)
+        if (!detailTransition.swapped) {
+          const t = easeInOut(progress / DETAIL_SWAP_AT)
+          const diveX = detailTransition.kind === 'enter' ? detailTransition.nodeX : 0
+          const diveZ = detailTransition.kind === 'enter' ? detailTransition.nodeZ : 0
+          orbit.targetX = lerp(detailPlayback.fromX, diveX, t)
+          orbit.targetZ = lerp(detailPlayback.fromZ, diveZ, t)
+          orbit.radius = lerp(detailPlayback.fromRadius, MIN_CAMERA_RADIUS, t)
+        } else {
+          const dest = regionCenter(clampRegion(animationState.activeRegion))
+          const destRadius = animationState.cameraView?.radius ?? orbit.radius
+          const t = easeInOut((progress - DETAIL_SWAP_AT) / (1 - DETAIL_SWAP_AT))
+          orbit.targetX = lerp(detailPlayback.fromX, dest.x, t)
+          orbit.targetZ = lerp(detailPlayback.fromZ, dest.z, t)
+          orbit.radius = lerp(detailPlayback.fromRadius, destRadius, t)
+        }
+        applyOrbit()
+        animationState.setLiveViewOrigin({ x: orbit.targetX, z: orbit.targetZ })
+      } else {
+        detailPlayback.active = false
+      }
       if (animationState.animationPlaying && canvasMove.held.size > 0) {
         animationState.stopRegionAnimation()
         animationState = usePipelineStore.getState()
       }
-      if (animationState.animationPlaying) {
+      if (!detailTransition && animationState.animationPlaying) {
         if (!animationPlayback.active) {
           animationPlayback.active = true
           animationPlayback.baseRadius = orbit.radius
@@ -1218,7 +1276,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
         animationState.setAnimationRegion(sample.region)
         saveCameraView(true)
         if (sample.done) animationState.finishRegionAnimation()
-      } else {
+      } else if (!detailTransition) {
         animationPlayback.active = false
         const moving = canvasMove.held.size > 0
         if (moving) {
@@ -2213,6 +2271,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
+      if (usePipelineStore.getState().detailTransition) return
       usePipelineStore.getState().stopRegionAnimation()
       orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.012, MIN_CAMERA_RADIUS, MAX_CAMERA_RADIUS)
       applyOrbit()
@@ -2222,6 +2281,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     const activePointers = new Map<number, PointerEvent>()
 
     const onPointerDownCapture = (event: PointerEvent) => {
+      if (usePipelineStore.getState().detailTransition) return
       activePointers.set(event.pointerId, event)
       if (activePointers.size === 2) {
         const points = [...activePointers.values()]
@@ -2285,7 +2345,7 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
     canvas.addEventListener('pointerleave', onPointerLeave)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     const onDoubleClick = (event: MouseEvent) => {
-      if (usePipelineStore.getState().vectorDrawMode) return
+      if (usePipelineStore.getState().vectorDrawMode || usePipelineStore.getState().detailTransition) return
       const picked = pickNodeAt(event.clientX, event.clientY)
       if (!picked) return
       usePipelineStore.getState().enterDetailView(picked.nodeId)
@@ -2389,7 +2449,10 @@ export const PipelineScene3D = forwardRef<PipelineSceneHandle>(function Pipeline
   }, [backgroundColor, floorColor])
 
   useEffect(() => {
-    const apply = () => applyStoredCameraRef.current?.()
+    const apply = () => {
+      if (usePipelineStore.getState().detailTransition) return
+      applyStoredCameraRef.current?.()
+    }
     apply()
     return usePipelineStore.persist.onFinishHydration(apply)
   }, [cameraSyncId])

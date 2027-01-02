@@ -30,6 +30,12 @@ import {
   type SpacingSegment,
 } from '../lib/spacingGuides'
 import { sampleActiveAnimation } from '../lib/regionAnimation'
+import {
+  DETAIL_SWAP_AT,
+  detailTransitionProgress,
+  easeInOut,
+  lerp,
+} from '../lib/detailTransition'
 import { ALERT_COLOR, alertRouteEdge, nodeShowsAlert } from '../lib/alerts'
 import {
   curveOffsetFromMidpoint,
@@ -339,6 +345,14 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     let lastPointerY = 0
     const canvasMove = bindCanvasMoveKeys()
     const animationPlayback = { active: false, baseScale: 28 }
+    const detailPlayback = {
+      active: false,
+      startedAt: 0,
+      swapped: false,
+      fromX: 0,
+      fromZ: 0,
+      fromScale: 28,
+    }
 
     const nodePosition = (node: NodeConfig): Vec3 => liveNodes.current[node.id] ?? node.position
     const labelPosition = (label: GroupLabel): Vec3 => liveLabels.current[label.id] ?? label.position
@@ -797,11 +811,54 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         if (packet.t < 0) packet.t += 1
       }
       let animationState = usePipelineStore.getState()
+      if (animationState.detailTransition) {
+        animationState.advanceDetailTransition()
+        animationState = usePipelineStore.getState()
+      }
+      const detailTransition = animationState.detailTransition
+      if (detailTransition) {
+        if (!detailPlayback.active || detailPlayback.startedAt !== detailTransition.startedAt) {
+          detailPlayback.active = true
+          detailPlayback.startedAt = detailTransition.startedAt
+          detailPlayback.swapped = false
+          detailPlayback.fromX = view.panX
+          detailPlayback.fromZ = view.panZ
+          detailPlayback.fromScale = view.scale
+        }
+        if (detailTransition.swapped && !detailPlayback.swapped) {
+          detailPlayback.swapped = true
+          view.panX = detailTransition.kind === 'enter' ? 0 : detailTransition.nodeX
+          view.panZ = detailTransition.kind === 'enter' ? 0 : detailTransition.nodeZ
+          view.scale = MAX_SCALE
+          detailPlayback.fromX = view.panX
+          detailPlayback.fromZ = view.panZ
+          detailPlayback.fromScale = view.scale
+        }
+        const progress = detailTransitionProgress(detailTransition.startedAt)
+        if (!detailTransition.swapped) {
+          const t = easeInOut(progress / DETAIL_SWAP_AT)
+          const diveX = detailTransition.kind === 'enter' ? detailTransition.nodeX : 0
+          const diveZ = detailTransition.kind === 'enter' ? detailTransition.nodeZ : 0
+          view.panX = lerp(detailPlayback.fromX, diveX, t)
+          view.panZ = lerp(detailPlayback.fromZ, diveZ, t)
+          view.scale = lerp(detailPlayback.fromScale, MAX_SCALE, t)
+        } else {
+          const dest = regionCenter(clampRegion(animationState.activeRegion))
+          const destScale = regionScale()
+          const t = easeInOut((progress - DETAIL_SWAP_AT) / (1 - DETAIL_SWAP_AT))
+          view.panX = lerp(detailPlayback.fromX, dest.x, t)
+          view.panZ = lerp(detailPlayback.fromZ, dest.z, t)
+          view.scale = lerp(detailPlayback.fromScale, destScale, t)
+        }
+        animationState.setLiveViewOrigin({ x: view.panX, z: view.panZ })
+      } else {
+        detailPlayback.active = false
+      }
       if (animationState.animationPlaying && canvasMove.held.size > 0) {
         animationState.stopRegionAnimation()
         animationState = usePipelineStore.getState()
       }
-      if (animationState.animationPlaying) {
+      if (!detailTransition && animationState.animationPlaying) {
         if (!animationPlayback.active) {
           animationPlayback.active = true
           animationPlayback.baseScale = view.scale
@@ -824,7 +881,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
         animationState.setLiveViewOrigin({ x: sample.x, z: sample.z })
         animationState.setAnimationRegion(sample.region)
         if (sample.done) animationState.finishRegionAnimation()
-      } else {
+      } else if (!detailTransition) {
         animationPlayback.active = false
         if (canvasMove.held.size > 0) {
           const speed = (420 / Math.max(view.scale, 1)) * (canvasMove.boosted() ? 1.8 : 1)
@@ -1014,6 +1071,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       lastPointerX = event.clientX
       lastPointerY = event.clientY
       markHint.hide()
+      if (usePipelineStore.getState().detailTransition) return
       if (event.button === 1) return
       try {
         canvas.setPointerCapture(event.pointerId)
@@ -1396,6 +1454,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
+      if (usePipelineStore.getState().detailTransition) return
       usePipelineStore.getState().stopRegionAnimation()
       const before = screenToWorld(event.clientX, event.clientY)
       const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * (event.deltaY > 0 ? 0.92 : 1.08)))
@@ -1471,7 +1530,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
     canvas.addEventListener('wheel', onWheel, { passive: false })
     canvas.addEventListener('contextmenu', onContextMenu)
     const onDoubleClick = (event: MouseEvent) => {
-      if (usePipelineStore.getState().vectorDrawMode) return
+      if (usePipelineStore.getState().vectorDrawMode || usePipelineStore.getState().detailTransition) return
       const picked = pickNode(event.clientX, event.clientY)
       if (!picked) return
       usePipelineStore.getState().enterDetailView(picked)
@@ -1492,7 +1551,7 @@ export const PipelineScene2D = forwardRef<PipelineSceneHandle>(function Pipeline
       ) {
         rebuildPackets()
       }
-      if (state.cameraSyncId !== previous.cameraSyncId) {
+      if (state.cameraSyncId !== previous.cameraSyncId && !state.detailTransition) {
         frameRegion(state.activeRegion)
       }
       if (state.vectorDrawMode !== previous.vectorDrawMode) {

@@ -2,6 +2,7 @@ import { ChevronDown } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { ControlBar } from './components/ControlBar'
 import { DetailBreadcrumb } from './components/DetailBreadcrumb'
+import { DetailTransitionFade } from './components/DetailTransitionFade'
 import { EditorPanel } from './components/EditorPanel'
 import { InsertToolbar } from './components/InsertToolbar'
 import { FlyoverBar } from './components/FlyoverBar'
@@ -280,6 +281,7 @@ export default function App() {
                 </div>
                 <FlyoverBar />
                 <DetailBreadcrumb />
+                <DetailTransitionFade />
                 <div className="absolute inset-x-0 bottom-16 z-10">
                   <SignalLegend />
                 </div>
@@ -332,14 +334,17 @@ export default function App() {
           >
             <div className="absolute inset-0">
               {viewMode === '2d' ? <PipelineScene2D ref={sceneRef} /> : <PipelineScene3D ref={sceneRef} />}
-              <DetailBreadcrumb />
+              <DetailTransitionFade />
               <InsertToolbar />
-              <div className={`pointer-events-none absolute left-3 hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block ${toolbarVisible ? 'top-3' : 'top-10'}`}>
-                {vectorDrawMode
-                  ? 'Click or drag to draw a vector · Esc to cancel'
-                  : viewMode === '2d'
-                    ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · WASD to move · Scroll to zoom'
-                    : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · WASD to move · Scroll to zoom'}
+              <div className={`absolute left-3 z-20 flex max-w-[min(92vw,720px)] flex-col items-start gap-1.5 ${toolbarVisible ? 'top-3' : 'top-10'}`}>
+                <div className="pointer-events-none hidden rounded-[6px] border border-[var(--theme-border)] bg-[color-mix(in_srgb,var(--theme-surface)_94%,transparent)] px-2 py-1 font-mono text-[9px] text-[var(--theme-muted)] sm:block">
+                  {vectorDrawMode
+                    ? 'Click or drag to draw a vector · Esc to cancel'
+                    : viewMode === '2d'
+                      ? 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to pan · WASD to move · Scroll to zoom'
+                      : 'Drag empty space to select · Drag a node or label to move · Alt-drag or right-drag to orbit · WASD to move · Scroll to zoom'}
+                </div>
+                <DetailBreadcrumb stacked />
               </div>
               {alertActive && (
                 <div className={`pointer-events-none absolute right-3 rounded-full border border-[#F27570]/50 bg-[#F27570]/10 px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.16em] text-[#F27570] ${toolbarVisible ? 'top-3' : 'top-10'}`}>
